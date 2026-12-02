@@ -1,8 +1,7 @@
-# megaMyIME 安卓专属 APK 全自动构建流水线
+# megaMyIME v3.0 纯净原生 Android 应用全自动构建流水线
 #
-# 核心优化：
-#   直接复用 osfans/trime v3.3.13 官方 arm64-v8a 预编译 librime JNI (.so) 放入 app/prebuilt，
-#   跳过耗时的 C++/NDK/CMake 编译，专注构建 megaMyIME Kotlin 层与 UI，每次编译仅约 2 分钟！
+# 架构：100% 自研 Jetpack Compose App UI + 原生 26/9 键键盘 + 四层 SQLite 习惯大脑，
+# 底层仅加载预编译 arm64-v8a librime_jni.so，零同文界面代码与残留，约 2 分钟直出 APK！
 
 name: Build Android megaMyIME APK
 
@@ -11,72 +10,54 @@ on:
   push:
     branches: [ main ]
     paths:
-      - 'android/**'
+      - 'android-native/**'
       - '.github/workflows/build-android-megamyime.yml'
 
 jobs:
   build-apk:
     runs-on: ubuntu-24.04
-    env:
-      TRIME_TAG: v3.3.13
-      BUILD_ABI: arm64-v8a
     steps:
       - name: Checkout megaMyIME repo
         uses: actions/checkout@v4
 
-      - name: Clone osfans/trime (${{ env.TRIME_TAG }})
-        run: |
-          git clone --depth 1 --branch "$TRIME_TAG" --recurse-submodules --shallow-submodules \
-            https://github.com/osfans/trime.git trime-src
-
-      - name: Apply megaMyIME patches & modules
-        run: |
-          export MEGA_VERSION_CODE=$((20270000 + GITHUB_RUN_NUMBER))
-          export MEGA_VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
-          echo "MEGA_VERSION_CODE=${MEGA_VERSION_CODE}" >> "$GITHUB_ENV"
-          echo "MEGA_VERSION_NAME=${MEGA_VERSION_NAME}" >> "$GITHUB_ENV"
-          python3 android/apply_megamyime_patch.py trime-src
-
-      - name: Fetch official v3.3.13 prebuilt arm64-v8a JNI libs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fetch prebuilt arm64-v8a librime_jni.so
         run: |
           APK_URL="https://github.com/osfans/trime/releases/download/v3.3.13/com.osfans.trime-v3.3.13-0-gb5cad1a4-arm64-v8a-release.apk"
-          if ! curl -fsSL --retry 3 -o trime-official.apk "$APK_URL"; then
-            APK_URL=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
-              "https://api.github.com/repos/osfans/trime/releases/tags/${TRIME_TAG}" \
-              | python3 -c 'import json,sys; print(next(a["browser_download_url"] for a in json.load(sys.stdin)["assets"] if a["name"].endswith("arm64-v8a-release.apk")))')
-            curl -fsSL --retry 3 -o trime-official.apk "$APK_URL"
-          fi
-          mkdir -p prebuilt_extract trime-src/app/prebuilt
-          unzip -q trime-official.apk 'lib/arm64-v8a/*' -d prebuilt_extract
-          cp -r prebuilt_extract/lib/* trime-src/app/prebuilt/
-          ls -lh trime-src/app/prebuilt/arm64-v8a/
+          curl -fsSL --retry 3 -o trime-jni.apk "$APK_URL"
+          mkdir -p jni_tmp android-native/app/src/main/jniLibs/arm64-v8a
+          unzip -q trime-jni.apk 'lib/arm64-v8a/*' -d jni_tmp
+          cp jni_tmp/lib/arm64-v8a/*.so android-native/app/src/main/jniLibs/arm64-v8a/
+          ls -lh android-native/app/src/main/jniLibs/arm64-v8a/
 
-      - name: Setup Java 25
+      - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 25
-          cache: gradle
-          cache-dependency-path: |
-            trime-src/**/*.gradle*
-            trime-src/**/gradle-wrapper.properties
-            trime-src/gradle/libs.versions.toml
+          java-version: 17
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Setup signing keystore
-        working-directory: trime-src
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Compute version & signing keystore
+        working-directory: android-native
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           ALIAS: ${{ secrets.ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          MEGA_VERSION_CODE=$((30000000 + GITHUB_RUN_NUMBER))
+          MEGA_VERSION_NAME="3.0.${GITHUB_RUN_NUMBER}"
+          echo "MEGA_VERSION_CODE=${MEGA_VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "MEGA_VERSION_NAME=${MEGA_VERSION_NAME}" >> "$GITHUB_ENV"
+
           if [ -n "$SIGNING_KEY" ]; then
             printf 'keyBase64=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$SIGNING_KEY" "$KEY_STORE_PASSWORD" "$ALIAS" "$KEY_PASSWORD" > keystore.properties
@@ -89,22 +70,22 @@ jobs:
             KEY_B64=$(base64 -w 0 temp-release.jks)
             printf 'keyBase64=%s\nstorePassword=megamyime123\nkeyAlias=megamyime\nkeyPassword=megamyime123\n' \
               "$KEY_B64" > keystore.properties
-            echo "::warning::未配置 SIGNING_KEY，已使用临时签名。建议后续配置固定签名以便免卸载升级。"
+            echo "::warning::未配置 SIGNING_KEY，已使用临时签名。建议后续配置固定签名以便免卸载覆盖升级。"
           fi
 
-      - name: Build megaMyIME arm64 Release APK
-        working-directory: trime-src
+      - name: Build megaMyIME v3.0 Release APK
+        working-directory: android-native
         run: |
           set -o pipefail
-          if ! ./gradlew :app:assembleRelease --stacktrace 2>&1 | tee gradle-build.log; then
-            ERR=$(grep -E '(^e: |FAILURE:|> |Caused by:|Execution failed)' gradle-build.log | tail -n 25 | tr '\n' ' | ')
+          if ! gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee gradle-build.log; then
+            ERR=$(grep -E '(^e: |FAILURE:|> |Caused by:|Execution failed)' gradle-build.log | tail -n 30 | tr '\n' ' | ')
             echo "::error::Gradle failed: ${ERR}"
             exit 1
           fi
 
       - name: Collect megaMyIME.apk
         run: |
-          APK=$(find trime-src/app/build/outputs/apk/release -name '*arm64-v8a*.apk' | head -n 1)
+          APK=$(find android-native/app/build/outputs/apk/release -name '*.apk' | head -n 1)
           test -n "$APK"
           cp "$APK" megaMyIME.apk
           ls -lh megaMyIME.apk
@@ -112,18 +93,18 @@ jobs:
       - name: Upload megaMyIME.apk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: megaMyIME-arm64-apk
+          name: megaMyIME-v3-arm64-apk
           path: megaMyIME.apk
           retention-days: 90
 
-      - name: Publish megaMyIME.apk to 198.44.178.50 (optional)
+      - name: Publish megaMyIME.apk to 198.44.178.50
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
           if [ -z "$SSH_KEY" ]; then
-            echo "DEPLOY_SSH_KEY not set; skipping server upload (APK is available in GitHub Artifacts)."
+            echo "DEPLOY_SSH_KEY not set; skipping server upload."
             exit 0
           fi
           mkdir -p ~/.ssh
