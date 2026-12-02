@@ -1,0 +1,7 @@
+# megaMyIME 万象 26 键默认行为覆写（强制简体中文 + 上下文纠歧 + 干净候选）
+patch:
+  switches/@0/reset: 0   # ascii_mode: 默认中文
+  switches/@5/reset: 1   # context_reorder: 默认开启上下文纠歧调频
+  switches/@6/reset: 2   # full_pinyin: 编码区显示清爽无声调拼音
+  switches/@7/reset: 0   # s2s: 强制默认简体中文（关闭繁体转换）
+  switches/@9/reset: 0   # comment_off: 关闭繁杂注释，保持候选栏清爽

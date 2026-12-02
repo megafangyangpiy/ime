@@ -94,7 +94,18 @@ class MegaControlActivity : AppCompatActivity() {
                         val updater = MegaPackUpdater(
                             config = config,
                             rimeUserDir = DataManager.userDataDir,
-                            onDeployRequested = { rimeSession.runOnReady { deploy() } },
+                            onDeployRequested = {
+                                rimeSession.runOnReady {
+                                    deploy()
+                                    // 自动清理同文旧繁体方案，锁定万象 26 键/九键并强制默认简体中文
+                                    setEnabledSchemata(arrayOf("wanxiang", "wanxiang_t9"))
+                                    selectSchema("wanxiang")
+                                    setRuntimeOption("s2s", true)
+                                    setRuntimeOption("s2t", false)
+                                    setRuntimeOption("ascii_mode", false)
+                                    setRuntimeOption("context_reorder", true)
+                                }
+                            },
                         )
                         val res = updater.checkAndUpdate { stage, pct ->
                             runOnUiThread {

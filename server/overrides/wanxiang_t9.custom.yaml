@@ -1,0 +1,7 @@
+# megaMyIME 万象九宫格默认行为覆写（强制简体中文 + 上下文纠歧 + 干净候选）
+patch:
+  switches/@0/reset: 0   # ascii_mode: 默认中文
+  switches/@6/reset: 1   # context_reorder: 默认开启上下文纠歧调频
+  switches/@7/reset: 2   # full_pinyin: 无声调显示
+  switches/@8/reset: 0   # s2s: 强制默认简体中文
+  switches/@9/reset: 0   # comment_off: 候选栏清爽无多余注释
