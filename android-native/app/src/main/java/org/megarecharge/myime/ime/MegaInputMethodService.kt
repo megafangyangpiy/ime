@@ -120,7 +120,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     private fun readBeforeCursor(): String =
-        runCatching { currentInputConnection?.getTextBeforeCursor(10, 0)?.toString().orEmpty() }.getOrDefault("")
+        runCatching { currentInputConnection?.getTextBeforeCursor(14, 0)?.toString().orEmpty() }.getOrDefault("")
 
     private fun resetTurnState() {
         currentRawInput = ""
@@ -143,16 +143,19 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             currentT9Digits = snap.unconsumedT9Digits
         }
         val before = readBeforeCursor()
-        val ranked = CandidateReranker.merge(
+        val outcome = CandidateReranker.mergeWithPreedit(
             rawInput = snap.rawInput,
+            basePreedit = snap.preedit,
             beforeCursor = before,
             rimeCandidates = snap.candidates,
+            typoSuggestions = snap.typoSuggestions,
             habitEngine = habit,
+            collocations = app.collocations,
             enableHabit = prefs.habitLearningEnabled && !isPasswordField,
-            enableContext = prefs.contextRerankEnabled,
+            enableContext = prefs.contextRerankEnabled && !isPasswordField,
         )
-        latestRankedCandidates = ranked
-        keyboardView.updateComposing(snap.preedit, ranked, currentT9Digits)
+        latestRankedCandidates = outcome.candidates
+        keyboardView.updateComposing(outcome.displayPreedit, outcome.candidates, currentT9Digits)
     }
 
     private fun commitAndLearn(text: String, code: String) {
@@ -211,13 +214,14 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             return
         }
         pendingTouchSamples += Triple(char, normDx, normDy)
+        val touchSnapshot = pendingTouchSamples.toList()
         val prevCode = currentRawInput
         scope.launch {
             if (!engine.isCurrentSchemaMatching(isT9 = false)) {
                 engine.ensureStarted(isT9 = false, prefs = prefs)
                 refreshBannerOnly()
             }
-            val snap = engine.processKey(char.code)
+            val snap = engine.processLetterWithTypo(char.code, touchSnapshot)
             if (!snap.handled && !snap.isComposing && snap.commitText.isNullOrEmpty()) {
                 currentInputConnection?.commitText(char.toString(), 1)
             } else {

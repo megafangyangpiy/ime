@@ -9,6 +9,7 @@ import org.megarecharge.myime.data.KeyboardLayoutMode
 import org.megarecharge.myime.data.MegaClipboardManager
 import org.megarecharge.myime.data.MegaPrefs
 import org.megarecharge.myime.engine.MegaRimeEngine
+import org.megarecharge.myime.habit.MegaContextCollocations
 import org.megarecharge.myime.habit.MegaHabitEngine
 
 class MegaApp : Application() {
@@ -20,6 +21,8 @@ class MegaApp : Application() {
         private set
     lateinit var habitEngine: MegaHabitEngine
         private set
+    lateinit var collocations: MegaContextCollocations
+        private set
     lateinit var clipboard: MegaClipboardManager
         private set
 
@@ -29,12 +32,15 @@ class MegaApp : Application() {
         prefs = MegaPrefs(this)
         rimeEngine = MegaRimeEngine(this)
         habitEngine = MegaHabitEngine(this)
+        collocations = MegaContextCollocations(this)
         clipboard = MegaClipboardManager(this)
 
-        // 进程启动即自动释放内置 11 万词库并后台预热 Rime，确保键盘弹出即可秒打中文（26键 & 九键）
+        appScope.launch {
+            runCatching { collocations.ensureLoaded() }
+        }
         appScope.launch {
             runCatching {
-                rimeEngine.ensureBuiltinExtracted()
+                rimeEngine.ensureBuiltinExtracted(prefs.deviceId)
                 val isT9 = prefs.layoutMode == KeyboardLayoutMode.T9_9
                 rimeEngine.ensureStarted(isT9 = isT9, prefs = prefs)
             }

@@ -36,7 +36,8 @@ jobs:
           git clone --depth 1 --filter=blob:none --sparse https://github.com/iDvel/rime-ice.git rime-ice-tmp
           git -C rime-ice-tmp sparse-checkout set cn_dicts
           python3 android-native/scripts/build_builtin_dict.py wx-base.zip rime-ice-tmp/cn_dicts moegirl.dict.yaml android-native/app/src/main/assets/rime_builtin.zip
-          ls -lh android-native/app/src/main/assets/rime_builtin.zip
+          python3 android-native/scripts/build_collocations.py rime-ice-tmp/cn_dicts moegirl.dict.yaml android-native/app/src/main/assets/collocations.gz
+          ls -lh android-native/app/src/main/assets/
 
       - name: Setup Java 17
         uses: actions/setup-java@v5

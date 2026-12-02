@@ -15,6 +15,7 @@ import org.megarecharge.myime.BuildConfig
 import org.megarecharge.myime.data.FuzzyRule
 import org.megarecharge.myime.data.MegaPrefs
 import org.megarecharge.myime.ime.CandidateReranker
+import org.megarecharge.myime.ime.QwertyTypoCorrector
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -574,6 +575,73 @@ class MegaRimeEngine(context: Context) {
         }.getOrDefault(EMPTY_SNAPSHOT)
     }
 
+    /**
+     * 26 键带智能拼写容错探测的按键处理：
+     * 在同一 Rime 线程中先处理真实按键，再对物理邻键误触/顺序颠倒/漏键重码候选做亚毫秒级整词探测，
+     * 探测完毕立即无损恢复原输入缓冲。
+     */
+    suspend fun processLetterWithTypo(
+        keycode: Int,
+        touchSamples: List<Triple<Char, Float, Float>>,
+    ): EngineSnapshot = withContext(rimeDispatcher) {
+        if (!isStarted || isDeploying) return@withContext EMPTY_SNAPSHOT
+        runCatching {
+            val handled = Rime.processRimeKey(keycode, 0)
+            val primaryResp = Rime.getRimeResponse(false)
+            val primarySnap = buildSnapshotFromResponse(handled, primaryResp, emptyList())
+            val orig = primarySnap.rawInput
+
+            // 仅在尚未局部选词（selStart == 0）且纯小写编码长度适中时做纠错猜测
+            if (primaryResp.composition.selStart != 0 || orig.length !in 3..16 || orig.any { it !in 'a'..'z' }) {
+                return@runCatching primarySnap
+            }
+
+            val analysis = QwertyTypoCorrector.analyze(orig, touchSamples)
+            if (analysis.alternatives.isEmpty()) return@runCatching primarySnap
+
+            val primaryTop = primarySnap.candidates.firstOrNull()?.text.orEmpty()
+            val primaryCoversAll = !analysis.rawIsBroken && primaryTop.length >= analysis.rawSyllableCount
+
+            // 原输入拼不通或未能覆盖整串词时，积极探测前 3 个纠错编码并允许置顶；原输入已完整成词时仅探测前 2 个高分邻键作备选
+            val probeList = if (!primaryCoversAll) {
+                analysis.alternatives.take(3)
+            } else if (orig.length <= 10) {
+                analysis.alternatives.filter { it.score >= 122 }.take(2)
+            } else {
+                emptyList()
+            }
+            if (probeList.isEmpty()) return@runCatching primarySnap
+
+            val suggestions = ArrayList<CandidateReranker.TypoSuggestion>(6)
+            for (alt in probeList) {
+                Rime.clearRimeComposition()
+                if (Rime.simulateRimeKeySequence(alt.code)) {
+                    val altResp = Rime.getRimeResponse(false)
+                    val altPre = (altResp.composition.preedit.orEmpty()).replace(TIPS_REGEX, "").trim()
+                    val altCands = altResp.candidates.candidates
+                    // 只采纳能够完整覆盖该纠错拼写全部音节的整词候选（杜绝单字碎片干扰）
+                    for (c in altCands.take(2)) {
+                        if (c.text.length >= alt.syllableCount) {
+                            suggestions += CandidateReranker.TypoSuggestion(
+                                word = c.text,
+                                correctedPreedit = altPre,
+                                promoteToTop = !primaryCoversAll,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 无损恢复用户原始输入状态
+            Rime.clearRimeComposition()
+            Rime.simulateRimeKeySequence(orig)
+
+            if (suggestions.isEmpty()) primarySnap else primarySnap.copy(typoSuggestions = suggestions)
+        }.onFailure {
+            lastError = "processLetterWithTypo: ${it.message}"
+        }.getOrDefault(EMPTY_SNAPSHOT)
+    }
+
     suspend fun selectCandidate(index: Int): EngineSnapshot = withContext(rimeDispatcher) {
         if (!isStarted || isDeploying) return@withContext EMPTY_SNAPSHOT
         val handled = Rime.selectRimeCandidate(index, true)
@@ -645,6 +713,14 @@ class MegaRimeEngine(context: Context) {
 
     private fun readSnapshot(handled: Boolean): EngineSnapshot {
         val resp: RimeResponse = Rime.getRimeResponse(false)
+        return buildSnapshotFromResponse(handled, resp, emptyList())
+    }
+
+    private fun buildSnapshotFromResponse(
+        handled: Boolean,
+        resp: RimeResponse,
+        typoSuggestions: List<CandidateReranker.TypoSuggestion>,
+    ): EngineSnapshot {
         val rawInput = runCatching { Rime.getRimeRawInput() }.getOrDefault("")
         val extraCandidates: Array<CandidateProto> =
             if (resp.candidates.candidates.size < 24 && rawInput.isNotEmpty()) {
@@ -672,6 +748,7 @@ class MegaRimeEngine(context: Context) {
             rawInput = rawInput,
             unconsumedT9Digits = unconsumedDigits,
             candidates = extraCandidates.toList(),
+            typoSuggestions = typoSuggestions,
             isComposing = resp.status.isComposing || rawInput.isNotEmpty(),
         )
     }
@@ -683,6 +760,7 @@ class MegaRimeEngine(context: Context) {
         val rawInput: String,
         val unconsumedT9Digits: String,
         val candidates: List<CandidateProto>,
+        val typoSuggestions: List<CandidateReranker.TypoSuggestion> = emptyList(),
         val isComposing: Boolean,
     )
 
@@ -693,6 +771,6 @@ class MegaRimeEngine(context: Context) {
         const val KEY_ESCAPE = 0xff1b
         const val KEY_SPACE = 0x0020
         private val TIPS_REGEX = Regex("〔[^〕]*〕")
-        val EMPTY_SNAPSHOT = EngineSnapshot(false, null, "", "", "", emptyList(), false)
+        val EMPTY_SNAPSHOT = EngineSnapshot(false, null, "", "", "", emptyList(), emptyList(), false)
     }
 }
