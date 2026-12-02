@@ -1,7 +1,7 @@
 # megaMyIME 项目交接文档（Handoff）
 
 > 更新时间：2026-12-02  
-> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.10`，提交 `710fb48`）  
+> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.11`，提交 `18efaad`）  
 > GitHub 仓库：`https://github.com/megafangyangpiy/ime.git`  
 > 线上发布页：`https://study.megarecharge.org/rime/`
 
@@ -37,20 +37,17 @@
   - Token 保存在服务器 `/opt/rime-builder/sync-server/sync.env`（权限 `600`，严禁写入 Git）。
 - **精简现代下载页**（`https://study.megarecharge.org/rime/`）：主屏只留安卓/Windows 必装卡片并自动置顶当前设备，多余离线文件折叠在底部。
 
-### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.10`）
+### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.11`）
 - **工程路径**：`android-native/`（独立纯净 Android 工程，包名 `org.megarecharge.myime`，**APK 仅 3.0 MB**，零同文界面代码与设置残留）。
 - **已实现模块**：
-  - **App 主界面**（`ui/MainActivity.kt`，纯 Jetpack Compose Material 3）：4 个底部标签页——首页（启用引导 + 现场试打框 + 词库一键更新 + **App 内自更新下载安装**）、手感（26/9 键默认切换 + 4 套日夜主题 + 高度滑块 + 震动档位 + 手势开关）、习惯（本地四层习惯大脑统计与词条置顶/遗忘）、互通（双端总开关 + 立即同步 + 服务器配置）。
-  - **四层本地 SQLite 习惯大脑**（`habit/MegaHabitEngine.kt`，密码框自动停学）：
-    - L1 `user_phrases`：时间衰减个人词频 + 8 秒内连续上屏自动组合记词；
-    - L2 `context_bigrams`：通过 `InputConnection.getTextBeforeCursor(10, 0)` 主动读取光标前文，解决「先上屏保证合法 → 再打 `quanli` 出权利」的跨词纠歧；
-    - L3 `abbrev_prefs`：个人缩写/简拼直达记忆；
-    - L4 `touch_offsets` & `typo_pairs`：26 键拇指落点 EMA 自适应热区偏移 + 退格修正手滑误拼记忆；
-    - 支持 `exportSnapshotJson()` / `mergeSnapshotJson()` 随双端同步一起无冲突合并。
-  - **原生低延迟键盘 UI**（`ime/MegaKeyboardView.kt` + `CandidateReranker.kt` + `KeyboardTheme.kt`）：
-    - 原生 Canvas 26 键（圆角键帽、上排上滑输数字、空格左右滑移光标、退格左滑整词删除、放大气泡、EMA 动态热区）；
-    - 真·九宫格 T9（**左侧独立可滚动拼音音节切分锁定列** + 3×3 九键 + 工具栏/左下角一键切换 26 键）；
-    - 顶部工具栏 ↔ 横滑候选流 + 下拉展开多行宫格 + 长按置顶/遗忘 + 原生剪贴板、符号、Emoji 面板。
+  - **Rime 引擎修复与模糊拼音**（`engine/MegaRimeEngine.kt`）：监听 native `DeployMessage` 真正等待异步部署完成后再选方案（彻底解决 26 键/九键无法出中文问题）；基础词库与 373M 语法模型解耦（26MB 词库装完即可打中文）；动态写入核心覆写与 10 组模糊拼音规则（`z/zh`、`c/ch`、`s/sh`、`in/ing`、`en/eng`、`an/ang`、`n/l`、`f/h`、`r/l`、`k/g`），同步生效于 26 键与 T9 九键。
+  - **极速镜像与断点续传下载器**（`data/MegaPackUpdater.kt`）：CNB 国内高速镜像（~4.9 MB/s）优先 + 自有服务器自动回退 + HTTP Range 断点续传 + 实时网速显示；基础词库与 373M 语法模型独立下载。
+  - **微信输入法风格 App UI**（`ui/MainActivity.kt`）：极简浅灰白分组列表 + 微信绿 `#07C160`，收敛为 3 个清晰 Tab（首页 / 键盘 / 更多），全面去除冗余解释性文字；键盘页提供 26 键/九键可视化布局卡片与模糊拼音开关多选。
+  - **微信输入法风格原生键盘 UI**（`ime/MegaKeyboardView.kt` + `KeyboardTheme.kt` + `MegaInputMethodService.kt`）：
+    - 浅灰底 + 纯白立体圆角键帽 + 微信绿发送键/首选高亮 + 纯白轻边框按键气泡；
+    - 26 键全拼（上排上滑输数字、空格左右滑移光标、退格左滑整词删除、EMA 动态热区、永不吞键）；
+    - 九宫格 T9（左侧标点/拼音切分锁定列 + `wanxiang_t9` 原生小写拼音+数字混输不切方案 + 右侧支持长按连删的退格/重输/句号/发送 + 点「英」自动切 26 键英文、点「中」秒回九键中文）。
+  - **四层本地 SQLite 习惯大脑**（`habit/MegaHabitEngine.kt`，密码框自动停学）：L1 词频与连续记词 / L2 光标前文跨词上下文纠歧 / L3 缩写简拼 / L4 触控偏移与手滑纠错，支持 `exportSnapshotJson()` / `mergeSnapshotJson()` 双端合并。
   - **CI 自动编译发布**（`.github/workflows/build-android-megamyime.yml`）：自动拉取 `v3.3.13` 预编译 `arm64-v8a/librime_jni.so`，约 2~3 分钟编完并自动 SCP 发布到服务器且刷新 `manifest.json`。
 
 ### 2.3 Windows 端
