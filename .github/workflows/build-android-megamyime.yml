@@ -52,6 +52,9 @@ jobs:
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           ALIAS: ${{ secrets.ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
           MEGA_VERSION_CODE=$((30000000 + GITHUB_RUN_NUMBER))
           MEGA_VERSION_NAME="3.0.${GITHUB_RUN_NUMBER}"
@@ -62,15 +65,19 @@ jobs:
             printf 'keyBase64=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$SIGNING_KEY" "$KEY_STORE_PASSWORD" "$ALIAS" "$KEY_PASSWORD" > keystore.properties
             echo "Using repository signing keystore."
+          elif [ -n "$SSH_KEY" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+            chmod 600 ~/.ssh/id_ed25519
+            HOST="${DEPLOY_HOST:-198.44.178.50}"
+            USER="${DEPLOY_USER:-root}"
+            ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+            scp -i ~/.ssh/id_ed25519 "${USER}@${HOST}:/opt/rime-builder/signing/keystore.properties" keystore.properties
+            chmod 600 keystore.properties
+            echo "Using permanent signing keystore from private server."
           else
-            keytool -genkeypair -v -keystore temp-release.jks -alias megamyime \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass megamyime123 -keypass megamyime123 \
-              -dname "CN=megaMyIME, OU=Personal, O=megaMyIME, C=CN"
-            KEY_B64=$(base64 -w 0 temp-release.jks)
-            printf 'keyBase64=%s\nstorePassword=megamyime123\nkeyAlias=megamyime\nkeyPassword=megamyime123\n' \
-              "$KEY_B64" > keystore.properties
-            echo "::warning::未配置 SIGNING_KEY，已使用临时签名。建议后续配置固定签名以便免卸载覆盖升级。"
+            echo "::error::未配置固定签名密钥（SIGNING_KEY 或 DEPLOY_SSH_KEY），拒绝使用临时签名。"
+            exit 1
           fi
 
       - name: Build megaMyIME v3.0 Release APK
