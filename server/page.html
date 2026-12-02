@@ -4,121 +4,476 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<title>megaMyIME · 私有双端输入法中心</title>
+<title>megaMyIME · 下载安装</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f5f7fb; --card: #ffffff; --fg: #181c24; --muted: #667085; --accent: #2563eb; --accent-soft: #eff6ff; --border: rgba(0,0,0,.07); }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0e1117; --card: #161b22; --fg: #e6edf3; --muted: #8b949e; --accent: #4f8cff; --accent-soft: #1b283f; --border: rgba(255,255,255,.08); }
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f8fc;
+    --bg-glow: rgba(37, 99, 235, 0.09);
+    --card: #ffffff;
+    --card-border: rgba(15, 23, 42, 0.08);
+    --fg: #0f172a;
+    --muted: #64748b;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: rgba(37, 99, 235, 0.09);
+    --step-bg: #f1f5f9;
+    --shadow: 0 8px 28px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
   }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f17;
+      --bg-glow: rgba(79, 140, 255, 0.14);
+      --card: #121826;
+      --card-border: rgba(255, 255, 255, 0.08);
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --step-bg: rgba(255, 255, 255, 0.05);
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+  }
+
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 20px 16px 48px; max-width: 680px; margin-inline: auto; font: 15px/1.6 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--fg); }
-  header { margin-bottom: 18px; }
-  h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: -.02em; }
-  h2 { font-size: 16px; margin: 0 0 10px; }
-  .muted { color: var(--muted); font-size: 13px; }
-  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 500; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; margin: 14px 0; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
-  .btn { display: block; width: 100%; text-align: center; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 15px; }
-  .btn.sec { background: var(--accent-soft); color: var(--accent); }
-  .btn:active { transform: scale(.99); }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-  .stat { background: var(--bg); padding: 10px 12px; border-radius: 10px; }
-  .stat b { display: block; font-size: 16px; }
-  code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; background: rgba(127,127,127,.14); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
-  pre { background: var(--bg); padding: 12px; border-radius: 10px; overflow-x: auto; font-size: 12.5px; margin: 10px 0 0; border: 1px solid var(--border); }
-  ul { padding-left: 18px; margin: 8px 0 0; }
-  li { margin: 5px 0; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(640px 320px at 50% -60px, var(--bg-glow), transparent 70%), var(--bg);
+    color: var(--fg);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 36px 18px 52px;
+  }
+
+  /* Hero */
+  .hero {
+    text-align: center;
+    margin-bottom: 28px;
+  }
+  .logo {
+    width: 56px;
+    height: 56px;
+    margin: 0 auto 14px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #2563eb, #4f46e5);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -.03em;
+    box-shadow: 0 10px 24px rgba(37, 99, 235, 0.32);
+  }
+  .hero h1 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 750;
+    letter-spacing: -.025em;
+  }
+  .hero p {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 14px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+  }
+
+  /* Cards */
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 20px;
+    padding: 22px 20px;
+    box-shadow: var(--shadow);
+    position: relative;
+  }
+  .card.featured {
+    border-color: rgba(37, 99, 235, 0.32);
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .plat-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .card-title h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .card-title span {
+    display: block;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .badge {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  /* Primary Button */
+  .btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 13px 16px;
+    border-radius: 13px;
+    background: var(--accent);
+    color: #fff;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 15px;
+    transition: background .15s ease, transform .1s ease;
+    border: none;
+    cursor: pointer;
+  }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:active { transform: scale(0.985); }
+  .btn.secondary {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .btn.secondary:hover {
+    filter: brightness(0.96);
+  }
+  .btn-size {
+    font-weight: 500;
+    opacity: .85;
+    font-size: 13.5px;
+  }
+
+  /* Steps */
+  .steps {
+    list-style: none;
+    padding: 0;
+    margin: 16px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .steps li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13.5px;
+    color: var(--muted);
+    background: var(--step-bg);
+    padding: 9px 12px;
+    border-radius: 11px;
+  }
+  .steps li b {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .num {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
+  /* Command fallback box (only shown before Windows Setup.exe is published) */
+  .cmd-box {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--step-bg);
+    padding: 9px 11px;
+    border-radius: 11px;
+    border: 1px solid var(--card-border);
+  }
+  .cmd-box code {
+    flex: 1;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--fg);
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .copy-btn {
+    flex-shrink: 0;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--card);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .copy-btn:active { transform: scale(0.96); }
+
+  /* Footer & Collapsed Advanced */
+  footer {
+    margin-top: 26px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  details {
+    margin-top: 12px;
+    display: inline-block;
+    text-align: left;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12.5px;
+    list-style: none;
+    text-align: center;
+    user-select: none;
+  }
+  summary::-webkit-details-marker { display: none; }
+  .adv-links {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    justify-content: center;
+    font-size: 12.5px;
+  }
+  .adv-links a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .adv-links a:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
-<header>
-  <h1>megaMyIME</h1>
-  <div class="muted">离线万象拼音 + 373M 上下文纠歧模型 · 26键 &amp; 九宫格 · 私有双端互通</div>
-  <div class="pill-row">
-    <span class="pill" id="verPill">加载版本中…</span>
-    <span class="pill" id="hotPill">热词加载中…</span>
-    <span class="pill">零按键上传</span>
-  </div>
-</header>
+<div class="wrap">
+  <header class="hero">
+    <div class="logo">M</div>
+    <h1>megaMyIME</h1>
+    <p>离线智能中文输入法 · 上下文纠歧 · 私有双端互通</p>
+    <div class="status-chip">
+      <span class="dot"></span>
+      <span id="statusText">正在同步最新版本…</span>
+    </div>
+  </header>
 
-<div class="card">
-  <h2>1. 安卓端（主力）</h2>
-  <div class="muted" id="androidDesc">推荐直接安装专属一体化 APK，内置分层增量热词更新与双端互通开关。</div>
-  <a class="btn" id="primaryApkBtn" href="Trime.apk" download>下载安装包…</a>
-  <a class="btn sec" id="deltaBtn" href="dicts-delta.zip" download>下载增量词库包（不含模型）<span id="deltaSize"></span></a>
-  <div class="grid">
-    <div class="stat"><span class="muted">语法模型（仅首次下）</span><b id="modelSize">--</b></div>
-    <div class="stat"><span class="muted">日常热词增量包</span><b id="deltaSizeBox">--</b></div>
-  </div>
-  <ul class="muted">
-    <li>已同时启用 <code>wanxiang</code>（26 键）与 <code>wanxiang_t9</code>（九宫格）。</li>
-    <li>安装 <b>megaMyIME.apk</b> 后，在 App 内一键更新词库和开关双端互通，无需手动解压。</li>
-  </ul>
+  <main class="stack" id="cardStack">
+    <!-- Android Card -->
+    <section class="card" id="androidCard">
+      <div class="card-head">
+        <div class="card-title">
+          <div class="plat-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          </div>
+          <div>
+            <h2>安卓手机</h2>
+            <span>26 键 &amp; 九宫格 · App 内自动拉取词库</span>
+          </div>
+        </div>
+        <span class="badge" id="androidBadge">主力端</span>
+      </div>
+
+      <a class="btn" id="androidBtn" href="megaMyIME.apk" download>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span id="androidBtnText">下载 megaMyIME.apk</span>
+        <span class="btn-size" id="androidSize"></span>
+      </a>
+
+      <ol class="steps">
+        <li><span class="num">1</span><span>下载并安装 <b>megaMyIME</b>，不用额外下任何压缩包。</span></li>
+        <li><span class="num">2</span><span>打开 App → 点顶部 <b>「云词库与双端互通」→「一键更新并部署」</b>。</span></li>
+        <li><span class="num">3</span><span>系统设置中启用并切换到 <b>megaMyIME</b> 即可使用。</span></li>
+      </ol>
+    </section>
+
+    <!-- Windows Card -->
+    <section class="card" id="windowsCard">
+      <div class="card-head">
+        <div class="card-title">
+          <div class="plat-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <div>
+            <h2>Windows 电脑</h2>
+            <span id="winSub">双击一键安装 · 托盘随时开关双端互通</span>
+          </div>
+        </div>
+        <span class="badge" id="winBadge">桌面端</span>
+      </div>
+
+      <a class="btn secondary" id="winBtn" href="windows/weasel-installer.exe" download>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span id="winBtnText">下载 Windows 安装程序</span>
+        <span class="btn-size" id="winSize"></span>
+      </a>
+
+      <ol class="steps" id="winStepsSetup" style="display:none">
+        <li><span class="num">1</span><span>双击运行 <b>megaMyIME-Setup.exe</b>，按提示点下一步。</span></li>
+        <li><span class="num">2</span><span>安装完成后会自动拉取词库与语法模型并完成部署。</span></li>
+        <li><span class="num">3</span><span>右键右下角托盘图标可一键更新热词或开关双端互通。</span></li>
+      </ol>
+
+      <div id="winFallbackBlock">
+        <ol class="steps">
+          <li><span class="num">1</span><span>先下载并安装上方小狼毫引擎（如已安装可跳过）。</span></li>
+          <li><span class="num">2</span><span>打开 PowerShell 运行下方一行命令，自动装好词库与托盘：</span></li>
+        </ol>
+        <div class="cmd-box">
+          <code id="psCmd">irm https://study.megarecharge.org/rime/windows/install-windows.ps1 | iex</code>
+          <button class="copy-btn" type="button" id="copyBtn">复制</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div id="metaLine">零按键上传 · 私有服务器每日自动更新词库</div>
+    <details>
+      <summary>高级 / 手动离线文件 ▾</summary>
+      <div class="adv-links">
+        <a href="dicts-delta.zip" download>增量词库包</a>
+        <a href="model/wanxiang-lts-zh-hans.gram" download>373M 语法模型</a>
+        <a href="rime-latest.zip" download>完整离线 zip</a>
+        <a href="Trime.apk" download>原版同文 APK</a>
+        <a href="manifest.json" target="_blank">manifest.json</a>
+      </div>
+    </details>
+  </footer>
 </div>
-
-<div class="card">
-  <h2>2. Windows 端（双击安装包 / 小狼毫）</h2>
-  <div class="muted" id="winDesc">与安卓共用同一份词库、热词与 373M 语法模型，右键托盘一键开关双端互通。</div>
-  <a class="btn" id="winPrimaryBtn" href="windows/weasel-installer.exe" download>下载小狼毫安装程序 <span id="weaselSize"></span></a>
-  <div id="winPsBlock">
-    <pre><code># 装好小狼毫后，在 PowerShell 运行一键接入脚本：
-irm https://study.megarecharge.org/rime/windows/install-windows.ps1 | iex</code></pre>
-  </div>
-</div>
-
-<div class="card">
-  <h2>3. 完整离线包（手动兜底）</h2>
-  <div class="muted">如需完全手动解压到 <code>/rime</code>，可直接下载包含模型的完整包或单独下载模型文件：</div>
-  <a class="btn sec" href="model/wanxiang-lts-zh-hans.gram" download>单独下载 373M 语法模型</a>
-  <a class="btn sec" id="fullBtn" href="rime-latest.zip" download>下载完整整合包 <span id="fullSize"></span></a>
-</div>
-
-<div class="muted" id="meta" style="text-align:center;margin-top:18px;"></div>
 
 <script>
 const fmt = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
-fetch('manifest.json', { cache: 'no-store' }).then(r => r.json()).then(m => {
-  document.getElementById('verPill').textContent = '版本 ' + m.version;
-  document.getElementById('hotPill').textContent = '热词 ' + (m.hotword_count || 0) + ' 条';
 
-  const mega = m.clients && m.clients.android_megamyime;
-  const trime = m.clients && m.clients.android_trime_fallback;
-  const btn = document.getElementById('primaryApkBtn');
-  if (mega) {
-    btn.href = mega.path;
-    btn.textContent = '下载 megaMyIME 专属版 APK (' + fmt(mega.bytes) + ')';
-  } else if (trime) {
-    btn.href = trime.path;
-    btn.textContent = '下载同文 Trime APK (' + fmt(trime.bytes) + ')';
-    document.getElementById('androidDesc').textContent = 'megaMyIME 专属 APK 尚未发布，当前提供同文 Trime 作为过渡版。';
-  }
-
-  if (m.layers.model) document.getElementById('modelSize').textContent = fmt(m.layers.model.bytes);
-  if (m.layers.delta) {
-    document.getElementById('deltaSize').textContent = ' (' + fmt(m.layers.delta.bytes) + ')';
-    document.getElementById('deltaSizeBox').textContent = fmt(m.layers.delta.bytes);
-  }
-  if (m.layers.full) {
-    document.getElementById('fullSize').textContent = ' (' + fmt(m.layers.full.bytes) + ')';
+// 自动把当前访问设备的平台卡片置顶并高亮
+(function highlightPlatform() {
+  const ua = navigator.userAgent || '';
+  const isWin = /Windows/i.test(ua);
+  const stack = document.getElementById('cardStack');
+  const androidCard = document.getElementById('androidCard');
+  const winCard = document.getElementById('windowsCard');
+  if (isWin) {
+    stack.prepend(winCard);
+    winCard.classList.add('featured');
+    document.getElementById('winBadge').textContent = '当前设备';
+    document.getElementById('winBtn').classList.remove('secondary');
+    document.getElementById('androidBtn').classList.add('secondary');
   } else {
-    document.getElementById('fullBtn').style.display = 'none';
+    androidCard.classList.add('featured');
+    if (/Android/i.test(ua)) {
+      document.getElementById('androidBadge').textContent = '当前设备';
+    }
   }
-  const winSetup = m.clients && m.clients.windows_setup;
-  const winBtn = document.getElementById('winPrimaryBtn');
-  if (winSetup) {
-    winBtn.href = winSetup.path;
-    winBtn.textContent = '下载 Windows 一键安装包 megaMyIME-Setup.exe (' + fmt(winSetup.bytes) + ')';
-    document.getElementById('winDesc').textContent = '免装 Python、免命令行：双击下一步即可自动配置小狼毫 + 托盘助手 + 373M 词库模型。';
-    document.getElementById('winPsBlock').style.display = 'none';
-  } else if (m.clients && m.clients.windows_weasel) {
-    winBtn.classList.add('sec');
-    document.getElementById('weaselSize').textContent = ' (' + fmt(m.clients.windows_weasel.bytes) + ')';
-  }
-  document.getElementById('meta').textContent = '构建时间 (UTC)：' + m.built;
-}).catch(() => {
-  document.getElementById('verPill').textContent = '等待首次构建';
+})();
+
+// 复制 PowerShell 命令
+document.getElementById('copyBtn').addEventListener('click', () => {
+  const cmd = document.getElementById('psCmd').textContent;
+  navigator.clipboard?.writeText(cmd).then(() => {
+    const b = document.getElementById('copyBtn');
+    b.textContent = '已复制';
+    setTimeout(() => (b.textContent = '复制'), 1800);
+  });
 });
+
+// 拉取 manifest.json 动态填充按钮与版本信息
+fetch('manifest.json', { cache: 'no-store' })
+  .then(r => r.json())
+  .then(m => {
+    const dateStr = (m.built || '').slice(0, 10);
+    document.getElementById('statusText').textContent =
+      `词库更新于 ${dateStr} · 热词 ${m.hotword_count || 0} 条`;
+
+    const mega = m.clients && m.clients.android_megamyime;
+    const trime = m.clients && m.clients.android_trime_fallback;
+    if (mega) {
+      document.getElementById('androidBtn').href = mega.path;
+      document.getElementById('androidBtnText').textContent = '下载 megaMyIME.apk';
+      document.getElementById('androidSize').textContent = `(${fmt(mega.bytes)})`;
+    } else if (trime) {
+      document.getElementById('androidBtn').href = trime.path;
+      document.getElementById('androidBtnText').textContent = '下载同文 Trime APK';
+      document.getElementById('androidSize').textContent = `(${fmt(trime.bytes)})`;
+    }
+
+    const winSetup = m.clients && m.clients.windows_setup;
+    const weasel = m.clients && m.clients.windows_weasel;
+    if (winSetup) {
+      document.getElementById('winBtn').href = winSetup.path;
+      document.getElementById('winBtnText').textContent = '下载 megaMyIME-Setup.exe';
+      document.getElementById('winSize').textContent = `(${fmt(winSetup.bytes)})`;
+      document.getElementById('winStepsSetup').style.display = 'flex';
+      document.getElementById('winFallbackBlock').style.display = 'none';
+    } else if (weasel) {
+      document.getElementById('winBtn').href = weasel.path;
+      document.getElementById('winBtnText').textContent = '下载小狼毫安装程序';
+      document.getElementById('winSize').textContent = `(${fmt(weasel.bytes)})`;
+      document.getElementById('winSub').textContent = '小狼毫引擎 + 一键脚本自动配齐词库与托盘';
+    }
+  })
+  .catch(() => {
+    document.getElementById('statusText').textContent = '离线可用 · 每日自动更新';
+  });
 </script>
 </body>
 </html>
