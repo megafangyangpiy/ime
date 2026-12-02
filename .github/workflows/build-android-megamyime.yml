@@ -1,9 +1,8 @@
 # megaMyIME 安卓专属 APK 全自动构建流水线
 #
-# 使用方式：
-#   只需把本仓库（E:\shurufa）推送到你的 GitHub 私有仓库，无需手动 Fork osfans/trime！
-#   本工作流会自动拉取 osfans/trime v3.3.13 → 注入 megaMyIME 模块 → 编译签名 arm64 APK
-#   → 若配置了 DEPLOY_SSH_KEY，自动发布到 https://study.megarecharge.org/rime/megaMyIME.apk
+# 核心优化：
+#   直接复用 osfans/trime v3.3.13 官方 arm64-v8a 预编译 librime JNI (.so) 放入 app/prebuilt，
+#   跳过耗时的 C++/NDK/CMake 编译，专注构建 megaMyIME Kotlin 层与 UI，每次编译仅约 2 分钟！
 
 name: Build Android megaMyIME APK
 
@@ -34,8 +33,19 @@ jobs:
         run: |
           python3 android/apply_megamyime_patch.py trime-src
 
+      - name: Fetch official v3.3.13 prebuilt arm64-v8a JNI libs
+        run: |
+          APK_URL=$(curl -fsSL "https://api.github.com/repos/osfans/trime/releases/tags/${TRIME_TAG}" \
+            | python3 -c 'import json,sys; print(next(a["browser_download_url"] for a in json.load(sys.stdin)["assets"] if a["name"].endswith("arm64-v8a-release.apk")))')
+          echo "Downloading prebuilt JNI from: $APK_URL"
+          curl -fsSL -o trime-official.apk "$APK_URL"
+          mkdir -p prebuilt_extract trime-src/app/prebuilt
+          unzip -q trime-official.apk 'lib/arm64-v8a/*' -d prebuilt_extract
+          cp -r prebuilt_extract/lib/* trime-src/app/prebuilt/
+          ls -lh trime-src/app/prebuilt/arm64-v8a/
+
       - name: Setup Java 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 25
@@ -46,21 +56,9 @@ jobs:
             trime-src/gradle/libs.versions.toml
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools cmake;4.1.2'
-
-      - name: Calculate JNI cache hash
-        id: cache-hash
-        working-directory: trime-src
-        run: ./gradlew :app:calculateNativeCacheHash
-
-      - name: Restore JNI prebuilt cache
-        uses: actions/cache@v4
-        id: jni-cache
-        with:
-          path: trime-src/app/prebuilt
-          key: megamyime-jni-arm64-${{ env.TRIME_TAG }}-${{ steps.cache-hash.outputs.native-cache-hash }}
+          packages: 'platform-tools'
 
       - name: Setup signing keystore
         working-directory: trime-src
@@ -75,7 +73,6 @@ jobs:
               "$SIGNING_KEY" "$KEY_STORE_PASSWORD" "$ALIAS" "$KEY_PASSWORD" > keystore.properties
             echo "Using repository signing keystore."
           else
-            # 未配置正式签名 Secrets 时，自动生成临时签名（正式日用建议在 Secrets 固定同一份 keystore 以便覆盖升级）
             keytool -genkeypair -v -keystore temp-release.jks -alias megamyime \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass megamyime123 -keypass megamyime123 \
@@ -88,14 +85,13 @@ jobs:
 
       - name: Build megaMyIME arm64 Release APK
         working-directory: trime-src
-        run: make release
-
-      - name: Cache compiled JNI libs
-        if: ${{ !steps.jni-cache.outputs.cache-hit }}
-        working-directory: trime-src
         run: |
-          mkdir -p app/prebuilt
-          cp -R app/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib app/prebuilt
+          set -o pipefail
+          if ! ./gradlew :app:assembleRelease --stacktrace 2>&1 | tee gradle-build.log; then
+            ERR=$(grep -E '(^e: |FAILURE:|> |Caused by:|Execution failed)' gradle-build.log | tail -n 25 | tr '\n' ' | ')
+            echo "::error::Gradle failed: ${ERR}"
+            exit 1
+          fi
 
       - name: Collect megaMyIME.apk
         run: |
