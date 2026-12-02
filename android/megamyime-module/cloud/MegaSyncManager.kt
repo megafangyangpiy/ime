@@ -67,7 +67,7 @@ class MegaSyncManager(
             }
         }
 
-        // 3. 上传本机 sync/<deviceId>/*
+        // 3. 上传本机 sync 目录下的所有快照文件
         var uploaded = 0
         val localDevDir = File(File(rimeUserDir, "sync"), deviceId)
         if (localDevDir.isDirectory) {
