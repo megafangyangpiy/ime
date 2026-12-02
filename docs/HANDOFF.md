@@ -1,7 +1,7 @@
 # megaMyIME 项目交接文档（Handoff）
 
 > 更新时间：2026-12-02  
-> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.11`，提交 `18efaad`）  
+> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.13`，永久固定签名已生效，提交 `1be1098`）  
 > GitHub 仓库：`https://github.com/megafangyangpiy/ime.git`  
 > 线上发布页：`https://study.megarecharge.org/rime/`
 
@@ -37,16 +37,18 @@
   - Token 保存在服务器 `/opt/rime-builder/sync-server/sync.env`（权限 `600`，严禁写入 Git）。
 - **精简现代下载页**（`https://study.megarecharge.org/rime/`）：主屏只留安卓/Windows 必装卡片并自动置顶当前设备，多余离线文件折叠在底部。
 
-### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.11`）
-- **工程路径**：`android-native/`（独立纯净 Android 工程，包名 `org.megarecharge.myime`，**APK 仅 3.0 MB**，零同文界面代码与设置残留）。
+### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.13` · 永久固定签名）
+- **工程路径**：`android-native/`（独立纯净 Android 工程，包名 `org.megarecharge.myime`，**APK 4.2 MB**，内置 10.9 万条即用型简体词库，零同文界面代码与设置残留）。
 - **已实现模块**：
-  - **Rime 引擎修复与模糊拼音**（`engine/MegaRimeEngine.kt`）：监听 native `DeployMessage` 真正等待异步部署完成后再选方案（彻底解决 26 键/九键无法出中文问题）；基础词库与 373M 语法模型解耦（26MB 词库装完即可打中文）；动态写入核心覆写与 10 组模糊拼音规则（`z/zh`、`c/ch`、`s/sh`、`in/ing`、`en/eng`、`an/ang`、`n/l`、`f/h`、`r/l`、`k/g`），同步生效于 26 键与 T9 九键。
-  - **极速镜像与断点续传下载器**（`data/MegaPackUpdater.kt`）：CNB 国内高速镜像（~4.9 MB/s）优先 + 自有服务器自动回退 + HTTP Range 断点续传 + 实时网速显示；基础词库与 373M 语法模型独立下载。
-  - **微信输入法风格 App UI**（`ui/MainActivity.kt`）：极简浅灰白分组列表 + 微信绿 `#07C160`，收敛为 3 个清晰 Tab（首页 / 键盘 / 更多），全面去除冗余解释性文字；键盘页提供 26 键/九键可视化布局卡片与模糊拼音开关多选。
-  - **微信输入法风格原生键盘 UI**（`ime/MegaKeyboardView.kt` + `KeyboardTheme.kt` + `MegaInputMethodService.kt`）：
-    - 浅灰底 + 纯白立体圆角键帽 + 微信绿发送键/首选高亮 + 纯白轻边框按键气泡；
-    - 26 键全拼（上排上滑输数字、空格左右滑移光标、退格左滑整词删除、EMA 动态热区、永不吞键）；
-    - 九宫格 T9（左侧标点/拼音切分锁定列 + `wanxiang_t9` 原生小写拼音+数字混输不切方案 + 右侧支持长按连删的退格/重输/句号/发送 + 点「英」自动切 26 键英文、点「中」秒回九键中文）。
+  - **开箱即用双层词库 + Rime 引擎无竞态启动**（`engine/MegaRimeEngine.kt` + `scripts/build_builtin_dict.py`）：APK 内置 1.18 MB 高频简体词库（`mega_26` + `mega_t9`），进程启动 0.5 秒自动预热，**零下载即可秒打 26 键与九键中文**；下载完整万象词库后无缝升级至 `wanxiang` + `wanxiang_t9`。轮询等待 `Rime.getRimeStatus()` 退出 `maintenance_mode_`（`schemaId` 非空且 `!isDisabled`），彻底解决部署竞态与九键漏数字问题；并在「更多 → 引擎状态」提供一键自检。
+  - **极速镜像与断点续传下载器**（`data/MegaPackUpdater.kt`）：CNB 国内高速镜像（~4.9 MB/s）优先 + 自有服务器自动回退 + HTTP Range 断点续传 + 实时网速显示；扩展词库与 373M 语法模型独立下载。
+  - **微信输入法风格 App UI**（`ui/MainActivity.kt`）：极简浅灰白分组列表 + 微信绿 `#07C160`，3 个清晰 Tab（首页 / 键盘 / 更多），全面去除冗余解释性文字；键盘页提供 26 键/九键可视化卡片与 10 组模糊拼音多选。
+  - **微信输入法风格原生键盘与标点快输**（`ime/MegaKeyboardView.kt` + `KeyboardTheme.kt` + `MegaInputMethodService.kt`）：
+    - 26 键全键盘上滑快输（上排 1-0，中下排常用标点与成对符号，底栏 `，`/`。` 上滑秒出 `！`/`？`，拼写中途上滑标点自动先上屏首选词）；
+    - 成对符号（`“”`、`（）`、`《》`、`【】`）自动将光标移入括号/引号中间；
+    - 九宫格 T9（左侧 12 项高频标点/拼音切分锁定列 + `1` 键顶栏标点快选条 + `。` 键上滑出 `？` + 点「英」切 26 键英文、点「中」回九键中文）；
+    - 独立 3×3 数字小键盘（`123` 直达）+ 分类符号面板（常用 / 中文 / 英文 / 序号）+ 剪贴板 + Emoji。
+  - **永久固定 APK 签名**：保存在私有服务器 `/opt/rime-builder/signing/`（权限 `600`）与本机备份 `f:\ARK-backup\keys\megamyime-release.p12`，支持 App 内一键免卸载原地覆盖升级。
   - **四层本地 SQLite 习惯大脑**（`habit/MegaHabitEngine.kt`，密码框自动停学）：L1 词频与连续记词 / L2 光标前文跨词上下文纠歧 / L3 缩写简拼 / L4 触控偏移与手滑纠错，支持 `exportSnapshotJson()` / `mergeSnapshotJson()` 双端合并。
   - **CI 自动编译发布**（`.github/workflows/build-android-megamyime.yml`）：自动拉取 `v3.3.13` 预编译 `arm64-v8a/librime_jni.so`，约 2~3 分钟编完并自动 SCP 发布到服务器且刷新 `manifest.json`。
 
