@@ -1,7 +1,21 @@
-# megaMyIME 万象九宫格默认行为覆写（强制简体中文 + 上下文纠歧 + 干净候选）
+# megaMyIME 万象九宫格（T9）深度调优覆写
+# 解决：跨次上屏上下文纠歧、连续上屏自动记忆、拼写纠错、缩写/简拼前排命中、默认简体中文
 patch:
+  # 1. 默认简体中文与清爽候选
   switches/@0/reset: 0   # ascii_mode: 默认中文
-  switches/@6/reset: 1   # context_reorder: 默认开启上下文纠歧调频
+  switches/@6/reset: 1   # context_reorder: 开启上下文调频
   switches/@7/reset: 2   # full_pinyin: 无声调显示
   switches/@8/reset: 0   # s2s: 强制默认简体中文
-  switches/@9/reset: 0   # comment_off: 候选栏清爽无多余注释
+  switches/@9/reset: 0   # comment_off: 候选栏清爽
+
+  # 2. 开启跨次上屏纠歧 + 连续上屏自动记词 + 纠错
+  grammar/collocation_max_length: 8
+  translator/enable_user_dict: true
+  translator/enable_correction: true
+  translator/encode_commit_history: true
+  translator/contextual_suggestions: true
+  translator/max_homophones: 10
+
+  # 3. 缩写/简拼提权
+  abbrev_phrase/insert_position: 1
+  abbrev_phrase/max_candidates: 3

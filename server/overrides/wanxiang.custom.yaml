@@ -1,7 +1,25 @@
-# megaMyIME 万象 26 键默认行为覆写（强制简体中文 + 上下文纠歧 + 干净候选）
+# megaMyIME 万象 26 键深度调优覆写
+# 解决：跨次上屏上下文纠歧、连续上屏自动记忆、拼写纠错、缩写/简拼前排命中、默认简体中文
 patch:
+  # 1. 默认简体中文与清爽候选
   switches/@0/reset: 0   # ascii_mode: 默认中文
-  switches/@5/reset: 1   # context_reorder: 默认开启上下文纠歧调频
-  switches/@6/reset: 2   # full_pinyin: 编码区显示清爽无声调拼音
-  switches/@7/reset: 0   # s2s: 强制默认简体中文（关闭繁体转换）
-  switches/@9/reset: 0   # comment_off: 关闭繁杂注释，保持候选栏清爽
+  switches/@5/reset: 1   # context_reorder: 开启上下文调频
+  switches/@6/reset: 2   # full_pinyin: 无声调清爽拼音
+  switches/@7/reset: 0   # s2s: 强制默认简体中文
+  switches/@8/reset: 1   # abbrev: 开启简码缩写
+  switches/@9/reset: 0   # comment_off: 关闭繁杂注释
+
+  # 2. 开启跨次上屏纠歧 + 连续上屏自动记词 + 拼写误差纠错
+  grammar/collocation_max_length: 8
+  translator/enable_user_dict: true
+  translator/enable_completion: true
+  translator/enable_correction: true
+  translator/encode_commit_history: true
+  translator/contextual_suggestions: true
+  translator/max_homophones: 10
+
+  # 3. 缩写/简拼置前，降低英文词对中文简拼的抢占
+  abbrev_phrase/insert_position: 1
+  abbrev_phrase/max_candidates: 4
+  wanxiang_english/initial_quality: 0.8
+  wanxiang_english/max_candidates: 2
