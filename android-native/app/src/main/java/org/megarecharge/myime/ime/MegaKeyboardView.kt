@@ -1289,65 +1289,155 @@ class MegaKeyboardView(
             }
         }
 
+        /** 点到矩形的距离（在矩形内为 0），用于按键间隙/边缘的就近判定。 */
+        private fun rectDist(r: RectF, x: Float, y: Float): Float {
+            val dx = if (x < r.left) r.left - x else if (x > r.right) x - r.right else 0f
+            val dy = if (y < r.top) r.top - y else if (y > r.bottom) y - r.bottom else 0f
+            return hypot(dx, dy)
+        }
+
         private fun findBestKey(x: Float, y: Float): KeyRect? {
             if (keys.isEmpty()) return null
-            val direct = keys.firstOrNull { it.rect.contains(x, y) }
-            if (direct != null && direct.code.length != 1) return direct
-            if (!prefs.adaptiveTouchEnabled) return direct ?: keys.minByOrNull { hypot(x - it.rect.centerX(), y - it.rect.centerY()) }
+            // 1) 先按“到按键矩形的距离”就近匹配：落在间隙/边缘的触点归属到最近的键，不再丢失
+            var nearest: KeyRect? = null
+            var nearestDist = Float.MAX_VALUE
+            for (k in keys) {
+                val d = rectDist(k.rect, x, y)
+                if (d < nearestDist) {
+                    nearestDist = d
+                    nearest = k
+                }
+            }
+            if (nearest == null || nearestDist > dpF(24f)) return nearest?.takeIf { nearestDist <= dpF(40f) }
+            if (nearest.code.length != 1 || !prefs.adaptiveTouchEnabled) return nearest
 
-            var best: KeyRect? = null
+            // 2) 自适应：仅在字母键之间微调，偏移量限幅，避免学习漂移导致越学越错
+            var best: KeyRect = nearest
             var bestDist = Float.MAX_VALUE
             for (k in keys) {
                 if (k.code.length != 1) continue
+                if (abs(k.rect.centerY() - nearest.rect.centerY()) > k.rect.height() * 1.6f) continue
                 val off = touchOffsets[k.code[0]]
-                val cx = k.rect.centerX() + if (off != null && off.samples >= 5) off.dx * k.rect.width() else 0f
-                val cy = k.rect.centerY() + if (off != null && off.samples >= 5) off.dy * k.rect.height() else 0f
-                val d = hypot(x - cx, y - cy)
+                val use = off != null && off.samples >= 8
+                val ox = if (use) off!!.dx.coerceIn(-0.22f, 0.22f) * k.rect.width() else 0f
+                val oy = if (use) off!!.dy.coerceIn(-0.22f, 0.22f) * k.rect.height() else 0f
+                // 纵向误差惩罚更低（手指习惯性偏下），横向按实际距离
+                val ddx = x - (k.rect.centerX() + ox)
+                val ddy = (y - (k.rect.centerY() + oy)) * 0.85f
+                val d = hypot(ddx, ddy)
                 if (d < bestDist) {
                     bestDist = d
                     best = k
                 }
             }
-            return if (best != null && bestDist <= dpF(42f)) best else direct
+            // 自适应结果只允许落在直接命中键的相邻范围内
+            return if (rectDist(best.rect, x, y) <= best.rect.width() * 0.35f) best else nearest
+        }
+
+        // ===== 多指连打（rollover）：快速双拇指输入时，第二指按下即提交第一指，避免漏字 =====
+        private var activePointerId = MotionEvent.INVALID_POINTER_ID
+
+        private fun startKey(pointerId: Int, x: Float, y: Float) {
+            activePointerId = pointerId
+            downX = x
+            downY = y
+            lastSpaceStepX = x
+            isSwipingUpSymbol = false
+            isSwipingSpace = false
+            isSwipingBackspace = false
+            activeKey = findBestKey(x, y)
+            if (activeKey != null) {
+                haptic()
+                if (activeKey?.code == "BACK") handler.postDelayed(repeatBackspace, 380)
+            }
+            invalidate()
+        }
+
+        private fun finishKey() {
+            handler.removeCallbacks(repeatBackspace)
+            val ak = activeKey
+            val swipedUp = isSwipingUpSymbol
+            activeKey = null
+            isSwipingUpSymbol = false
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            invalidate()
+            if (ak == null) return
+            when {
+                ak.code == "SPACE" && isSwipingSpace -> Unit
+                ak.code == "BACK" && isSwipingBackspace -> {
+                    haptic()
+                    listener.onBackspaceSwipeWord()
+                }
+                swipedUp && ak.swipeValue.isNotEmpty() -> listener.onCommitDirect(resolveSwipeOutput(ak))
+                ak.code == "BACK" -> listener.onBackspace()
+                ak.code == "SPACE" -> listener.onSpace()
+                ak.code == "ENTER" -> listener.onEnter()
+                ak.code == "NUM" -> toggleSubPanel(PanelMode.NUMPAD)
+                ak.code == "COMMA" -> listener.onCommitDirect(if (isEnglishMode) "," else "，")
+                ak.code == "PERIOD" -> listener.onCommitDirect(if (isEnglishMode) "." else "。")
+                ak.code == "SHIFT" -> {
+                    isShiftUpper = !isShiftUpper
+                    invalidate()
+                }
+                ak.code == "LANG" -> {
+                    isEnglishMode = !isEnglishMode
+                    listener.onToggleEnglish(isEnglishMode)
+                    syncVisiblePanel()
+                    invalidate()
+                }
+                ak.code.length == 1 -> {
+                    val normDx = (downX - ak.rect.centerX()) / ak.rect.width().coerceAtLeast(1f)
+                    val normDy = (downY - ak.rect.centerY()) / ak.rect.height().coerceAtLeast(1f)
+                    val ch = if (isShiftUpper) ak.code[0].uppercaseChar() else ak.code[0]
+                    if (isShiftUpper) {
+                        isShiftUpper = false
+                        invalidate()
+                    }
+                    listener.onLetterKey(ch, normDx, normDy)
+                }
+            }
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    lastSpaceStepX = event.x
-                    isSwipingUpSymbol = false
-                    isSwipingSpace = false
-                    isSwipingBackspace = false
-                    activeKey = findBestKey(event.x, event.y)
-                    if (activeKey != null) {
-                        haptic()
-                        if (activeKey?.code == "BACK") {
-                            handler.postDelayed(repeatBackspace, 360)
-                        }
-                        invalidate()
-                    }
+                    startKey(event.getPointerId(0), event.x, event.y)
+                    return true
+                }
+
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    // 前一指还未抬起：立即提交它（滑动空格/删除除外），再开始新按键
+                    if (activeKey != null && !isSwipingSpace && !isSwipingBackspace) finishKey()
+                    else if (activeKey != null) return true
+                    val idx = event.actionIndex
+                    startKey(event.getPointerId(idx), event.getX(idx), event.getY(idx))
                     return true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
                     val ak = activeKey ?: return true
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    val nowSwipeUp = ak.swipeValue.isNotEmpty() && dy < -dpF(24f) && abs(dy) > abs(dx)
+                    val idx = event.findPointerIndex(activePointerId)
+                    if (idx < 0) return true
+                    val ex = event.getX(idx)
+                    val dx = ex - downX
+                    val dy = event.getY(idx) - downY
+                    // 上滑阈值提高并要求明显纵向，减少点按时手指微动误出符号
+                    val nowSwipeUp = ak.swipeValue.isNotEmpty() && dy < -dpF(30f) && abs(dy) > abs(dx) * 1.5f
                     if (nowSwipeUp != isSwipingUpSymbol) {
                         isSwipingUpSymbol = nowSwipeUp
                         invalidate()
                     }
-                    if (ak.code == "SPACE" && prefs.swipeSpaceCursor && abs(dx) > dpF(16f)) {
-                        isSwipingSpace = true
+                    if (ak.code == "SPACE" && prefs.swipeSpaceCursor && (isSwipingSpace || abs(dx) > dpF(20f))) {
+                        if (!isSwipingSpace) {
+                            isSwipingSpace = true
+                            lastSpaceStepX = downX + (if (dx > 0) dpF(20f) else -dpF(20f))
+                        }
                         val step = dpF(14f)
-                        while (event.x - lastSpaceStepX >= step) {
+                        while (ex - lastSpaceStepX >= step) {
                             listener.onMoveCursor(1)
                             lastSpaceStepX += step
                         }
-                        while (lastSpaceStepX - event.x >= step) {
+                        while (lastSpaceStepX - ex >= step) {
                             listener.onMoveCursor(-1)
                             lastSpaceStepX -= step
                         }
@@ -1359,51 +1449,14 @@ class MegaKeyboardView(
                     return true
                 }
 
+                MotionEvent.ACTION_POINTER_UP -> {
+                    // 只有当前活跃指抬起才提交；已被 rollover 提交过的旧指抬起直接忽略
+                    if (event.getPointerId(event.actionIndex) == activePointerId) finishKey()
+                    return true
+                }
+
                 MotionEvent.ACTION_UP -> {
-                    handler.removeCallbacks(repeatBackspace)
-                    val ak = activeKey
-                    val swipedUp = isSwipingUpSymbol
-                    activeKey = null
-                    isSwipingUpSymbol = false
-                    invalidate()
-                    if (ak != null) {
-                        when {
-                            ak.code == "SPACE" && isSwipingSpace -> Unit
-                            ak.code == "BACK" && isSwipingBackspace -> {
-                                haptic()
-                                listener.onBackspaceSwipeWord()
-                            }
-                            swipedUp && ak.swipeValue.isNotEmpty() -> {
-                                listener.onCommitDirect(resolveSwipeOutput(ak))
-                            }
-                            ak.code == "BACK" -> listener.onBackspace()
-                            ak.code == "SPACE" -> listener.onSpace()
-                            ak.code == "ENTER" -> listener.onEnter()
-                            ak.code == "NUM" -> toggleSubPanel(PanelMode.NUMPAD)
-                            ak.code == "COMMA" -> listener.onCommitDirect(if (isEnglishMode) "," else "，")
-                            ak.code == "PERIOD" -> listener.onCommitDirect(if (isEnglishMode) "." else "。")
-                            ak.code == "SHIFT" -> {
-                                isShiftUpper = !isShiftUpper
-                                invalidate()
-                            }
-                            ak.code == "LANG" -> {
-                                isEnglishMode = !isEnglishMode
-                                listener.onToggleEnglish(isEnglishMode)
-                                syncVisiblePanel()
-                                invalidate()
-                            }
-                            ak.code.length == 1 -> {
-                                val normDx = (downX - ak.rect.centerX()) / ak.rect.width().coerceAtLeast(1f)
-                                val normDy = (downY - ak.rect.centerY()) / ak.rect.height().coerceAtLeast(1f)
-                                val ch = if (isShiftUpper) ak.code[0].uppercaseChar() else ak.code[0]
-                                if (isShiftUpper) {
-                                    isShiftUpper = false
-                                    invalidate()
-                                }
-                                listener.onLetterKey(ch, normDx, normDy)
-                            }
-                        }
-                    }
+                    if (event.getPointerId(event.actionIndex) == activePointerId) finishKey()
                     return true
                 }
 
@@ -1411,6 +1464,7 @@ class MegaKeyboardView(
                     handler.removeCallbacks(repeatBackspace)
                     activeKey = null
                     isSwipingUpSymbol = false
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                     invalidate()
                     return true
                 }
