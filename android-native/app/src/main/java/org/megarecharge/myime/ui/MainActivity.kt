@@ -229,7 +229,7 @@ private fun HomeTab() {
         mutableStateOf(File(app.rimeEngine.userDir, "wanxiang-lts-zh-hans.gram.part").let { it.isFile && it.length() > 0 })
     }
 
-    var dictStatus by remember { mutableStateOf(if (fullDictReady) "完整词库已就绪" else "当前内置 11 万词（可升级完整库）") }
+    var dictStatus by remember { mutableStateOf(if (fullDictReady) "完整词库已就绪" else "已内置 50 万词库（含游戏/热词）") }
     var dictProgress by remember { mutableIntStateOf(0) }
     var dictBusy by remember { mutableStateOf(false) }
 

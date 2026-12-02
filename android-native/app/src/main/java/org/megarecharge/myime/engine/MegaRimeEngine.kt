@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.megarecharge.myime.BuildConfig
 import org.megarecharge.myime.data.FuzzyRule
 import org.megarecharge.myime.data.MegaPrefs
+import org.megarecharge.myime.ime.CandidateReranker
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -104,14 +105,20 @@ class MegaRimeEngine(context: Context) {
 
     fun hasCompiledBuild(): Boolean = hasFullCompiledBuild() || hasBuiltinCompiledBuild()
 
-    /** 释放 APK 内置的 1.2MB 即用型 26键/九键 简体词库（仅首次缺失时解压，耗时 <100ms）。 */
+    /** 释放 APK 内置的 50 万词级简体词库（含雾凇 + 萌娘百科 + 腾讯高频专名，版本升级时自动替换并重编）。 */
     fun ensureBuiltinExtracted(deviceId: String = "android-phone") {
         userDir.mkdirs()
         ensureInstallationYaml(deviceId)
-        val hasBuiltin = File(userDir, "mega_26.schema.yaml").isFile &&
+        val verFile = File(userDir, ".builtin_version")
+        val curVer = if (verFile.isFile) runCatching { verFile.readText(Charsets.UTF_8).trim() }.getOrDefault("") else ""
+        val hasBuiltin = curVer == BUILTIN_VERSION &&
+            File(userDir, "mega_26.schema.yaml").isFile &&
             File(userDir, "mega_t9.schema.yaml").isFile &&
             File(userDir, "mega_core.dict.yaml").isFile
-        if (hasBuiltin) return
+        if (hasBuiltin) {
+            injectMegaCoreIntoWanxiang()
+            return
+        }
 
         runCatching {
             appCtx.assets.open("rime_builtin.zip").use { raw ->
@@ -124,7 +131,6 @@ class MegaRimeEngine(context: Context) {
                             zis.closeEntry()
                             continue
                         }
-                        // 若已装有完整万象 default.yaml，则不覆盖 default.yaml
                         if (name == "default.yaml" && hasFullDictReady() && File(userDir, "default.yaml").isFile) {
                             zis.closeEntry()
                             continue
@@ -142,9 +148,29 @@ class MegaRimeEngine(context: Context) {
                     }
                 }
             }
+            // 删除旧版内置词表编译缓存，触发启动时自动快速重编新词库
+            val b = File(userDir, "build")
+            listOf("mega_core.table.bin", "mega_core.reverse.bin", "mega_26.prism.bin", "mega_t9.prism.bin", "mega_26.schema.yaml", "mega_t9.schema.yaml")
+                .forEach { File(b, it).delete() }
+            verFile.writeText(BUILTIN_VERSION, Charsets.UTF_8)
+            injectMegaCoreIntoWanxiang()
         }.onFailure {
             lastError = "释放内置词库失败: ${it.message}"
         }
+    }
+
+    /** 若已下载完整万象词库，将 mega_core（50 万现代专名/游戏/热词）一并挂载进 wanxiang.dict.yaml。 */
+    fun injectMegaCoreIntoWanxiang() {
+        val wxDict = File(userDir, "wanxiang.dict.yaml")
+        if (!wxDict.isFile || !File(userDir, "mega_core.dict.yaml").isFile) return
+        val txt = runCatching { wxDict.readText(Charsets.UTF_8) }.getOrDefault("")
+        if ("mega_core" in txt) return
+        val idx = txt.indexOf("import_tables:")
+        if (idx < 0) return
+        val endLine = txt.indexOf('\n', idx)
+        if (endLine < 0) return
+        val updated = txt.substring(0, endLine + 1) + "  - mega_core\n" + txt.substring(endLine + 1)
+        runCatching { wxDict.writeText(updated, Charsets.UTF_8) }
     }
 
     /** 保持与 rime_jni.cc 中 trime_traits.distribution_code_name = "trime" 一致，防止每次启动误触发重编译。 */
@@ -204,6 +230,8 @@ class MegaRimeEngine(context: Context) {
         File(userDir, "mega_t9.custom.yaml").writeText(
             buildString {
                 appendLine("patch:")
+                appendLine("  translator/spelling_hints: 30")
+                appendLine("  translator/always_show_comments: true")
                 appendLine("  speller/algebra:")
                 plainFuzzyLines.forEach { appendLine("    - $it") }
                 appendLine("    - derive/^([nl])ve\$/\$1ue/")
@@ -624,14 +652,25 @@ class MegaRimeEngine(context: Context) {
             } else {
                 resp.candidates.candidates
             }
-        val cleanPreedit = (resp.composition.preedit.orEmpty())
+        val rawCleanPreedit = (resp.composition.preedit.orEmpty())
             .replace(TIPS_REGEX, "")
             .trim()
+        val displayPreedit = if (currentSchemaId.endsWith("_t9")) {
+            CandidateReranker.formatT9Preedit(
+                rawPreedit = rawCleanPreedit,
+                topComment = extraCandidates.firstOrNull()?.comment.orEmpty(),
+            )
+        } else {
+            rawCleanPreedit
+        }
+        val selStart = resp.composition.selStart.coerceIn(0, rawInput.length)
+        val unconsumedDigits = rawInput.drop(selStart).filter { it in '2'..'9' }
         return EngineSnapshot(
             handled = handled,
             commitText = resp.commit.text,
-            preedit = cleanPreedit,
+            preedit = displayPreedit,
             rawInput = rawInput,
+            unconsumedT9Digits = unconsumedDigits,
             candidates = extraCandidates.toList(),
             isComposing = resp.status.isComposing || rawInput.isNotEmpty(),
         )
@@ -642,16 +681,18 @@ class MegaRimeEngine(context: Context) {
         val commitText: String?,
         val preedit: String,
         val rawInput: String,
+        val unconsumedT9Digits: String,
         val candidates: List<CandidateProto>,
         val isComposing: Boolean,
     )
 
     companion object {
+        const val BUILTIN_VERSION = "v2_500k"
         const val KEY_BACKSPACE = 0xff08
         const val KEY_RETURN = 0xff0d
         const val KEY_ESCAPE = 0xff1b
         const val KEY_SPACE = 0x0020
         private val TIPS_REGEX = Regex("〔[^〕]*〕")
-        val EMPTY_SNAPSHOT = EngineSnapshot(false, null, "", "", emptyList(), false)
+        val EMPTY_SNAPSHOT = EngineSnapshot(false, null, "", "", "", emptyList(), false)
     }
 }

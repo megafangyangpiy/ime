@@ -4,16 +4,19 @@ import com.osfans.trime.core.CandidateProto
 import org.megarecharge.myime.habit.MegaHabitEngine
 
 /**
- * 候选词智能重排器：
- * 将 Rime（373M 万象语法模型）候选与本地四层习惯大脑（L1 词频 / L2 光标前文上下文 / L3 简拼 / L4 纠错）融合，
- * 并为九宫格提供左侧有效汉语拼音音节筛选列表。
+ * 候选词智能重排与九宫格拼音格式化器：
+ * - 融合 Rime 候选与本地四层习惯大脑（L1 词频 / L2 光标前文上下文 / L3 简拼 / L4 纠错）；
+ * - 将九宫格原始数字串实时转换为与首选词一一对应的纯拼音（如 ni'hao、ming'ri'fang'zhou），绝不展示原始数字；
+ * - 生成九宫格左侧可选同音音节筛选列表。
  */
 object CandidateReranker {
     const val PUNCT_CANDIDATE_INDEX = -2
+    private val ALPHA_WORD_REGEX = Regex("[a-z]+")
+    private val SPLIT_SPACE_REGEX = Regex("[\\s']+")
 
     data class RankedCandidate(
         val text: String,
-        val rimeIndex: Int, // >= 0 表示可直接在 Rime 内选词；-1 表示由习惯大脑直接上屏
+        val rimeIndex: Int,
         val tag: String = "",
     )
 
@@ -44,7 +47,6 @@ object CandidateReranker {
         val result = ArrayList<RankedCandidate>(rimeCandidates.size + boosts.size)
         val seen = HashSet<String>()
 
-        // 1. 强上下文命中 / 置顶 / 高频简拼直接提至前排
         for (h in boosts) {
             if (h.score < 110.0) continue
             if (seen.add(h.word)) {
@@ -53,14 +55,12 @@ object CandidateReranker {
             }
         }
 
-        // 2. 补充 Rime 主候选（保持 373M 语法模型原生整句排序）
         rimeCandidates.forEachIndexed { idx, c ->
             if (seen.add(c.text)) {
                 result += RankedCandidate(c.text, idx)
             }
         }
 
-        // 3. 兜底加入中低分习惯纠错候选
         for (h in boosts) {
             if (seen.add(h.word)) {
                 result += RankedCandidate(h.word, -1, h.source)
@@ -70,7 +70,6 @@ object CandidateReranker {
         return result
     }
 
-    // 九宫格数字到字母映射，用于生成左侧独立拼音切分锁定列
     private val T9_MAP = mapOf(
         '2' to "abc",
         '3' to "def",
@@ -108,7 +107,56 @@ object CandidateReranker {
         "za", "zai", "zan", "zang", "zao", "ze", "zei", "zen", "zeng", "zha", "zhai", "zhan", "zhang", "zhao", "zhe", "zhei", "zhen", "zheng", "zhi", "zhong", "zhou", "zhu", "zhua", "zhuai", "zhuan", "zhuang", "zhui", "zhun", "zhuo", "zi", "zong", "zou", "zu", "zuan", "zui", "zun", "zuo",
     )
 
-    /** 根据当前 T9 数字串计算左侧拼音筛选列的有效首音节列表（按长度降序，优先完整音节）。 */
+    /**
+     * 将九宫格 preedit（如 "64 426" 或 "ni 426" 或 "ni hao"）格式化为微信输入法风格的纯拼音（"ni'hao"），
+     * 绝不在顶部编码栏展示原始数字。
+     */
+    fun formatT9Preedit(rawPreedit: String, topComment: String): String {
+        val trimmed = rawPreedit.trim()
+        if (trimmed.isEmpty()) return ""
+        val parts = trimmed.split(SPLIT_SPACE_REGEX).filter { it.isNotEmpty() }
+        if (parts.none { seg -> seg.any { it in '2'..'9' } }) {
+            return parts.joinToString("'")
+        }
+        val commentSyls = ALPHA_WORD_REGEX.findAll(topComment.lowercase()).map { it.value }.toList()
+        var sylIdx = 0
+        val mapped = parts.map { seg ->
+            if (seg.none { it in '2'..'9' }) {
+                sylIdx++
+                seg
+            } else if (sylIdx < commentSyls.size) {
+                val target = commentSyls[sylIdx++]
+                if (seg.length < target.length) target.take(seg.length) else target
+            } else {
+                bestT9Prefix(seg)
+            }
+        }
+        return mapped.joinToString("'")
+    }
+
+    /** 将一段尚未被首选词覆盖的九键数字串转为最自然的拼音或声母前缀。 */
+    private fun bestT9Prefix(digits: String): String {
+        val clean = digits.filter { it in '2'..'9' }
+        if (clean.isEmpty()) return digits
+        var current = listOf("")
+        for (ch in clean) {
+            val letters = T9_MAP[ch] ?: continue
+            val next = ArrayList<String>(current.size * letters.length)
+            for (prefix in current) {
+                for (l in letters) {
+                    val cand = prefix + l
+                    if (VALID_SYLLABLES.any { it.startsWith(cand) }) {
+                        next += cand
+                    }
+                }
+            }
+            if (next.isEmpty()) break
+            current = next
+        }
+        return current.firstOrNull { it in VALID_SYLLABLES } ?: current.firstOrNull().orEmpty()
+    }
+
+    /** 根据当前未消费的 T9 数字串计算左侧可选同音音节筛选列。 */
     fun extractT9Syllables(digits: String): List<String> {
         val clean = digits.filter { it in '2'..'9' }
         if (clean.isEmpty()) return emptyList()

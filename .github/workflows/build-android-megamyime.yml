@@ -30,8 +30,12 @@ jobs:
           ls -lh android-native/app/src/main/jniLibs/arm64-v8a/
 
           WX_URL="https://github.com/amzxyz/rime-wanxiang/releases/latest/download/rime-wanxiang-base.zip"
+          MOE_URL="https://github.com/outloudvi/mw2fcitx/releases/latest/download/moegirl.dict.yaml"
           curl -fsSL --retry 3 -o wx-base.zip "$WX_URL"
-          python3 android-native/scripts/build_builtin_dict.py wx-base.zip android-native/app/src/main/assets/rime_builtin.zip
+          curl -fsSL --retry 3 -o moegirl.dict.yaml "$MOE_URL"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/iDvel/rime-ice.git rime-ice-tmp
+          git -C rime-ice-tmp sparse-checkout set cn_dicts
+          python3 android-native/scripts/build_builtin_dict.py wx-base.zip rime-ice-tmp/cn_dicts moegirl.dict.yaml android-native/app/src/main/assets/rime_builtin.zip
           ls -lh android-native/app/src/main/assets/rime_builtin.zip
 
       - name: Setup Java 17

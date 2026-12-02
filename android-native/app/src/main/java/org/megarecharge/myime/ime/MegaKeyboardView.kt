@@ -713,10 +713,10 @@ class MegaKeyboardView(
         list.forEachIndexed { idx, item ->
             val tv = TextView(context).apply {
                 text = item
-                textSize = if (t9Syllables.isEmpty()) 15f else 14.5f
-                typeface = if (t9Syllables.isNotEmpty() && idx == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                textSize = if (t9Syllables.isEmpty()) 15f else 13.8f
+                typeface = Typeface.DEFAULT
                 gravity = Gravity.CENTER
-                setTextColor(if (t9Syllables.isNotEmpty() && idx == 0) palette.candidateFirstText else palette.keyText)
+                setTextColor(if (t9Syllables.isEmpty()) palette.keyText else palette.funcText)
                 setPadding(dp(2), dp(9), dp(2), dp(9))
                 setOnClickListener {
                     haptic()

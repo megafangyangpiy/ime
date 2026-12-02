@@ -139,6 +139,8 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         if (!snap.isComposing) {
             currentT9Digits = ""
             t9LockedPrefix = ""
+        } else if (snap.unconsumedT9Digits.isNotEmpty() || t9LockedPrefix.isNotEmpty()) {
+            currentT9Digits = snap.unconsumedT9Digits
         }
         val before = readBeforeCursor()
         val ranked = CandidateReranker.merge(
