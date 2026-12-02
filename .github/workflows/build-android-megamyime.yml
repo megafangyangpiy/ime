@@ -64,28 +64,25 @@ jobs:
 
       - name: Setup signing keystore
         working-directory: trime-src
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "${{ secrets.SIGNING_KEY }}" ]; then
-            cat << EOF > keystore.properties
-            keyBase64=${{ secrets.SIGNING_KEY }}
-            storePassword=${{ secrets.KEY_STORE_PASSWORD }}
-            keyAlias=${{ secrets.ALIAS }}
-            keyPassword=${{ secrets.KEY_PASSWORD }}
-          EOF
+          if [ -n "$SIGNING_KEY" ]; then
+            printf 'keyBase64=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$SIGNING_KEY" "$KEY_STORE_PASSWORD" "$ALIAS" "$KEY_PASSWORD" > keystore.properties
             echo "Using repository signing keystore."
           else
-            # 未配置正式签名 Secrets 时，自动生成临时测试签名（正式日用建议在 Secrets 固定同一份 keystore 以便覆盖升级）
+            # 未配置正式签名 Secrets 时，自动生成临时签名（正式日用建议在 Secrets 固定同一份 keystore 以便覆盖升级）
             keytool -genkeypair -v -keystore temp-release.jks -alias megamyime \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass megamyime123 -keypass megamyime123 \
               -dname "CN=megaMyIME, OU=Personal, O=megaMyIME, C=CN"
             KEY_B64=$(base64 -w 0 temp-release.jks)
-            cat << EOF > keystore.properties
-            keyBase64=$KEY_B64
-            storePassword=megamyime123
-            keyAlias=megamyime
-            keyPassword=megamyime123
-          EOF
+            printf 'keyBase64=%s\nstorePassword=megamyime123\nkeyAlias=megamyime\nkeyPassword=megamyime123\n' \
+              "$KEY_B64" > keystore.properties
             echo "::warning::未配置 SIGNING_KEY，已使用临时签名。建议后续配置固定签名以便免卸载升级。"
           fi
 
@@ -115,12 +112,15 @@ jobs:
           retention-days: 90
 
       - name: Publish megaMyIME.apk to 198.44.178.50 (optional)
-        if: ${{ secrets.DEPLOY_SSH_KEY != '' }}
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
+          if [ -z "$SSH_KEY" ]; then
+            echo "DEPLOY_SSH_KEY not set; skipping server upload (APK is available in GitHub Artifacts)."
+            exit 0
+          fi
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519

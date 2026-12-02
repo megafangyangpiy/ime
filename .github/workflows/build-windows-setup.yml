@@ -67,13 +67,16 @@ jobs:
           retention-days: 90
 
       - name: Publish megaMyIME-Setup.exe to 198.44.178.50 (optional)
-        if: ${{ secrets.DEPLOY_SSH_KEY != '' }}
         shell: bash
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
+          if [ -z "$SSH_KEY" ]; then
+            echo "DEPLOY_SSH_KEY not set; skipping server upload (Setup.exe is available in GitHub Artifacts)."
+            exit 0
+          fi
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
