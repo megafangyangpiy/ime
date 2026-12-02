@@ -644,9 +644,9 @@ class MegaKeyboardView(
                 setPadding(0, dp(36), 0, 0)
             })
         } else {
-            for (it in items) {
+            for (clip in items) {
                 list.addView(TextView(context).apply {
-                    text = (if (it.pinned) "📌 " else "") + it.text.replace('\n', ' ')
+                    text = (if (clip.pinned) "📌 " else "") + clip.text.replace('\n', ' ')
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                     textSize = 14f
@@ -658,13 +658,13 @@ class MegaKeyboardView(
                     }
                     setOnClickListener {
                         haptic()
-                        listener.onCommitDirect(it.text)
+                        listener.onCommitDirect(clip.text)
                         panelMode = PanelMode.KEYBOARD
                         syncVisiblePanel()
                     }
                     setOnLongClickListener {
                         haptic()
-                        clipboard.togglePin(it.text)
+                        clipboard.togglePin(clip.text)
                         renderClipboardPanel()
                         true
                     }
@@ -713,27 +713,29 @@ class MegaKeyboardView(
 
     private fun haptic() {
         val ms = prefs.vibrationMs
-        if (ms <= 0 || vibrator == null) return
+        val vib = vibrator ?: return
+        if (ms <= 0) return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
+                vib.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(ms.toLong())
+                vib.vibrate(ms.toLong())
             }
         }
     }
 
+    private data class KeyRect(
+        val code: String,
+        val label: String,
+        val hint: String,
+        val rect: RectF,
+        val isFunc: Boolean = false,
+        val isAccent: Boolean = false,
+    )
+
     // ===== 高帧率原生 Canvas 26 键视图（支持 EMA 动态热区 + 空格滑移光标 + 退格左滑删词 + 上滑数字） =====
     private inner class QwertyCanvasView(ctx: Context) : View(ctx) {
-        private data class KeyRect(
-            val code: String,
-            val label: String,
-            val hint: String,
-            val rect: RectF,
-            val isFunc: Boolean = false,
-            val isAccent: Boolean = false,
-        )
 
         private val keys = ArrayList<KeyRect>(36)
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
