@@ -221,13 +221,15 @@ private fun HomeTab() {
     val scope = rememberCoroutineScope()
 
     var imeEnabled by remember { mutableStateOf(isImeEnabled(ctx)) }
-    var fullDictReady by remember { mutableStateOf(app.rimeEngine.hasFullDictReady()) }
+    var fullDictReady by remember {
+        mutableStateOf(app.rimeEngine.hasFullDictReady() && app.rimeEngine.hasFullCompiledBuild())
+    }
     var modelReady by remember { mutableStateOf(app.rimeEngine.hasGramModelReady()) }
     var hasModelPart by remember {
         mutableStateOf(File(app.rimeEngine.userDir, "wanxiang-lts-zh-hans.gram.part").let { it.isFile && it.length() > 0 })
     }
 
-    var dictStatus by remember { mutableStateOf(if (fullDictReady) "完整词库已就绪" else "已内置 11 万常用词") }
+    var dictStatus by remember { mutableStateOf(if (fullDictReady) "完整词库已就绪" else "当前内置 11 万词（可升级完整库）") }
     var dictProgress by remember { mutableIntStateOf(0) }
     var dictBusy by remember { mutableStateOf(false) }
 
@@ -244,7 +246,7 @@ private fun HomeTab() {
 
     LaunchedEffect(Unit) {
         imeEnabled = isImeEnabled(ctx)
-        fullDictReady = app.rimeEngine.hasFullDictReady()
+        fullDictReady = app.rimeEngine.hasFullDictReady() && app.rimeEngine.hasFullCompiledBuild()
         modelReady = app.rimeEngine.hasGramModelReady()
         runCatching {
             val res = MegaAppUpdater(prefs).checkUpdate()
@@ -318,7 +320,7 @@ private fun HomeTab() {
                                             dictStatus = stage
                                             dictProgress = pct
                                         }
-                                        fullDictReady = app.rimeEngine.hasFullDictReady()
+                                        fullDictReady = app.rimeEngine.hasFullDictReady() && app.rimeEngine.hasFullCompiledBuild()
                                         dictStatus = res.message
                                         Toast.makeText(ctx, res.message, Toast.LENGTH_SHORT).show()
                                     } catch (e: Exception) {

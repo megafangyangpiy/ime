@@ -94,11 +94,16 @@ class MegaPackUpdater(
         }
 
         // 3. 写入核心配置与模糊音覆写，并等待 Rime 真正编译部署完成
-        engine.writeLocalOverrides(prefs)
-        if (changed || !engine.hasCompiledBuild() || !engine.isStarted) {
+        engine.writeLocalOverrides(prefs, includeFullWanxiang = true)
+        if (changed || !engine.hasFullCompiledBuild() || !engine.isStarted) {
             onProgress("正在编译完整词库（首次约 30~60 秒）...", 85)
             val isT9 = prefs.layoutMode == KeyboardLayoutMode.T9_9
-            val ok = engine.deploy(isT9 = isT9, prefs = prefs)
+            val ok = engine.deploy(
+                isT9 = isT9,
+                prefs = prefs,
+                includeFullWanxiang = true,
+                wipeBuildFirst = !engine.hasFullCompiledBuild(),
+            )
             onProgress(if (ok) "完整词库已就绪" else "已就绪", 100)
             UpdateResult(
                 updated = true,

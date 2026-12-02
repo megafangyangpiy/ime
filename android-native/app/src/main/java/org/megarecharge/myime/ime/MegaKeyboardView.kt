@@ -575,7 +575,7 @@ class MegaKeyboardView(
             haptic()
             listener.onSpace()
         }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.55f).apply { marginEnd = dp(5) })
-        bottomRow.addView(makeT9Key("英", "", isFunc = true) {
+        bottomRow.addView(makeT9Key("中/英", "", isFunc = true) {
             haptic()
             isEnglishMode = true
             listener.onToggleEnglish(true)
@@ -1213,7 +1213,7 @@ class MegaKeyboardView(
 
                 val displayLabel = when {
                     k.code == "SPACE" -> if (isEnglishMode) "English" else "空格"
-                    k.code == "LANG" -> if (isEnglishMode) "中" else "英"
+                    k.code == "LANG" -> if (isEnglishMode) "英/中" else "中/英"
                     k.code == "COMMA" -> if (isEnglishMode) "," else "，"
                     k.code == "PERIOD" -> if (isEnglishMode) "." else "。"
                     k.code.length == 1 && isShiftUpper -> k.label.uppercase()
@@ -1222,15 +1222,17 @@ class MegaKeyboardView(
                 textPaint.color = when {
                     k.isAccent -> palette.accentText
                     k.code == "SPACE" -> palette.hintText
+                    k.code == "LANG" && !isEnglishMode -> palette.candidateFirstText
                     k.isFunc -> palette.funcText
                     else -> palette.keyText
                 }
                 textPaint.textSize = when {
                     k.code.length == 1 -> dpF(20.5f)
                     k.code == "BACK" || k.code == "SHIFT" -> dpF(17.5f)
+                    k.code == "LANG" -> dpF(13.5f)
                     else -> dpF(14.5f)
                 }
-                textPaint.typeface = if (k.isAccent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                textPaint.typeface = if (k.isAccent || k.code == "LANG") Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 val fm = textPaint.fontMetrics
                 val cy = k.rect.centerY() + (if (k.hint.isNotEmpty() && k.code.length == 1) dpF(2f) else 0f) - (fm.ascent + fm.descent) / 2f
                 canvas.drawText(displayLabel, k.rect.centerX(), cy, textPaint)

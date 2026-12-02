@@ -88,14 +88,21 @@ class MegaRimeEngine(context: Context) {
         return f.isFile && f.length() > 100_000_000L
     }
 
-    fun hasCompiledBuild(): Boolean {
-        val buildDir = File(userDir, "build")
-        return if (hasFullDictReady()) {
-            File(buildDir, "wanxiang.schema.yaml").isFile && File(buildDir, "wanxiang_t9.schema.yaml").isFile
-        } else {
-            File(buildDir, "mega_26.schema.yaml").isFile && File(buildDir, "mega_t9.schema.yaml").isFile
-        }
+    fun hasFullCompiledBuild(): Boolean {
+        val b = File(userDir, "build")
+        return File(b, "wanxiang.table.bin").let { it.isFile && it.length() > 10_000_000L } &&
+            File(b, "wanxiang.prism.bin").let { it.isFile && it.length() > 50_000L } &&
+            File(b, "wanxiang_t9.prism.bin").let { it.isFile && it.length() > 20_000L }
     }
+
+    fun hasBuiltinCompiledBuild(): Boolean {
+        val b = File(userDir, "build")
+        return File(b, "mega_core.table.bin").let { it.isFile && it.length() > 500_000L } &&
+            File(b, "mega_26.prism.bin").let { it.isFile && it.length() > 5_000L } &&
+            File(b, "mega_t9.prism.bin").let { it.isFile && it.length() > 5_000L }
+    }
+
+    fun hasCompiledBuild(): Boolean = hasFullCompiledBuild() || hasBuiltinCompiledBuild()
 
     /** 释放 APK 内置的 1.2MB 即用型 26键/九键 简体词库（仅首次缺失时解压，耗时 <100ms）。 */
     fun ensureBuiltinExtracted(deviceId: String = "android-phone") {
@@ -161,9 +168,9 @@ class MegaRimeEngine(context: Context) {
     }
 
     /** 写入模糊音与核心中文配置覆写（同时覆盖内置词库与完整万象词库）。 */
-    fun writeLocalOverrides(prefs: MegaPrefs) {
+    fun writeLocalOverrides(prefs: MegaPrefs, includeFullWanxiang: Boolean = hasFullDictReady()) {
         ensureBuiltinExtracted(prefs.deviceId)
-        val hasFull = hasFullDictReady()
+        val hasFull = includeFullWanxiang && hasFullDictReady()
         val enabledFuzzy = if (prefs.fuzzyPinyinEnabled) prefs.fuzzyRules else emptySet()
 
         // 1. default.custom.yaml
@@ -348,8 +355,13 @@ class MegaRimeEngine(context: Context) {
         ensureBuiltinExtracted(prefs?.deviceId ?: "android-phone")
         if (isCurrentSchemaMatching(isT9) && hasCompiledBuild()) return
 
+        // 若本地没有任何已编译完成的 .table.bin（包括旧版残留半成品 build/），优先 0.5 秒快速编译内置 11 万词库立即可用
         if (!hasCompiledBuild()) {
-            deploy(isT9 = isT9, prefs = prefs)
+            lifecycleMutex.withLock {
+                if (!hasCompiledBuild()) {
+                    deployInternalLocked(isT9 = isT9, prefs = prefs, includeFullWanxiang = false, wipeBuildFirst = true)
+                }
+            }
             return
         }
 
@@ -365,9 +377,6 @@ class MegaRimeEngine(context: Context) {
                     runCatching { Rime.exitRime() }
                     isStarted = false
                 }
-                if (prefs != null && !File(userDir, "default.custom.yaml").isFile) {
-                    writeLocalOverrides(prefs)
-                }
                 Rime.startupRime(
                     sharedDir.absolutePath,
                     userDir.absolutePath,
@@ -376,34 +385,54 @@ class MegaRimeEngine(context: Context) {
                 )
                 isStarted = true
             }
-            waitUntilRimeReady(maxWaitMs = 45_000L)
+            waitUntilRimeReady(maxWaitMs = 30_000L)
 
             val ok = withContext(rimeDispatcher) { selectBestSchemaOnThread(isT9) }
             if (!ok) {
-                deployLocked(isT9, prefs)
+                // 真机候选词探针未通过：立即清理损坏的 build/ 并 0.5 秒构建内置词库兜底
+                deployInternalLocked(isT9 = isT9, prefs = prefs, includeFullWanxiang = false, wipeBuildFirst = true)
             }
         }
     }
 
-    suspend fun deploy(isT9: Boolean, prefs: MegaPrefs? = null): Boolean =
-        lifecycleMutex.withLock {
-            deployLocked(isT9, prefs)
-        }
+    suspend fun deploy(
+        isT9: Boolean,
+        prefs: MegaPrefs? = null,
+        includeFullWanxiang: Boolean = hasFullDictReady(),
+        wipeBuildFirst: Boolean = false,
+    ): Boolean = lifecycleMutex.withLock {
+        deployInternalLocked(isT9, prefs, includeFullWanxiang, wipeBuildFirst)
+    }
 
-    private suspend fun deployLocked(isT9: Boolean, prefs: MegaPrefs?): Boolean {
+    private suspend fun deployInternalLocked(
+        isT9: Boolean,
+        prefs: MegaPrefs?,
+        includeFullWanxiang: Boolean,
+        wipeBuildFirst: Boolean,
+    ): Boolean {
         isDeploying = true
         lastError = ""
         try {
             ensureBuiltinExtracted(prefs?.deviceId ?: "android-phone")
-            if (prefs != null) {
-                writeLocalOverrides(prefs)
-            }
-            deployInFlight.set(true)
             withContext(rimeDispatcher) {
                 if (isStarted) {
                     runCatching { Rime.exitRime() }
                     isStarted = false
                 }
+            }
+            if (wipeBuildFirst) {
+                runCatching { File(userDir, "build").deleteRecursively() }
+            }
+            if (prefs != null) {
+                writeLocalOverrides(prefs, includeFullWanxiang = includeFullWanxiang)
+            } else if (!includeFullWanxiang) {
+                File(userDir, "default.custom.yaml").writeText(
+                    "patch:\n  schema_list:\n    - schema: mega_26\n    - schema: mega_t9\n  menu/page_size: 8\n",
+                    Charsets.UTF_8,
+                )
+            }
+            deployInFlight.set(true)
+            withContext(rimeDispatcher) {
                 Rime.startupRime(
                     sharedDir.absolutePath,
                     userDir.absolutePath,
@@ -412,12 +441,16 @@ class MegaRimeEngine(context: Context) {
                 )
                 isStarted = true
             }
-            // 等待 librime 真正退出 maintenance_mode 且可创建有效 session
             waitUntilRimeReady(maxWaitMs = 240_000L)
 
-            return withContext(rimeDispatcher) {
+            val ok = withContext(rimeDispatcher) {
                 selectBestSchemaOnThread(isT9)
             }
+            if (!ok && includeFullWanxiang) {
+                // 完整万象若编译异常，自动回退快速构建内置词库，确保永远能打中文
+                return deployInternalLocked(isT9, prefs, includeFullWanxiang = false, wipeBuildFirst = true)
+            }
+            return ok
         } catch (t: Throwable) {
             lastError = "${t.javaClass.simpleName}: ${t.message}"
             return false
@@ -427,10 +460,6 @@ class MegaRimeEngine(context: Context) {
         }
     }
 
-    /**
-     * 轮询等待 Rime 维护线程彻底结束（!deployInFlight）且 Session 可用（status.schemaId 非空且 !isDisabled）。
-     * 若无需维护，第一次检查（0ms）即刻通过；若正在编译，精确等到 maintenance_mode 清零。
-     */
     private suspend fun waitUntilRimeReady(maxWaitMs: Long) {
         delay(40)
         var waited = 40L
@@ -447,29 +476,38 @@ class MegaRimeEngine(context: Context) {
         }
     }
 
-    /** 必须在 rimeDispatcher 上调用：优先选完整万象方案，失败立即兜底内置方案。 */
+    /**
+     * 必须在 rimeDispatcher 上调用：
+     * 不仅选中方案，而且真实发送一个探测键（26键 'w' / 九键 '6'）确认候选词列表非空！
+     * 任何空词表/半成品 build 都会被当场拦截并自动回退到可用的内置方案。
+     */
     private fun selectBestSchemaOnThread(isT9: Boolean): Boolean {
+        val useFull = hasFullDictReady() && hasFullCompiledBuild()
         val candidates = if (isT9) {
-            if (hasFullDictReady()) listOf("wanxiang_t9", "mega_t9") else listOf("mega_t9")
+            if (useFull) listOf("wanxiang_t9", "mega_t9") else listOf("mega_t9")
         } else {
-            if (hasFullDictReady()) listOf("wanxiang", "mega_26") else listOf("mega_26")
+            if (useFull) listOf("wanxiang", "mega_26") else listOf("mega_26")
         }
+        val probeKey = if (isT9) '6' else 'w'
         for (id in candidates) {
             val selOk = runCatching { Rime.selectRimeSchema(id) }.getOrDefault(false)
             val actual = runCatching { Rime.getCurrentRimeSchema() }.getOrDefault("")
             if (selOk && actual == id) {
-                currentSchemaId = id
                 applyDefaultSimplifiedOptions()
-                return true
+                val hasRealCandidates = runCatching {
+                    Rime.clearRimeComposition()
+                    Rime.processRimeKey(probeKey.code, 0)
+                    val cnt = Rime.getRimeResponse(false).candidates.candidates.size
+                    Rime.clearRimeComposition()
+                    cnt > 0
+                }.getOrDefault(false)
+                if (hasRealCandidates) {
+                    currentSchemaId = id
+                    return true
+                }
             }
         }
-        val fallbackActual = runCatching { Rime.getCurrentRimeSchema() }.getOrDefault("")
-        if (fallbackActual.isNotBlank() && fallbackActual != ".default") {
-            currentSchemaId = fallbackActual
-            applyDefaultSimplifiedOptions()
-            return true
-        }
-        lastError = "无法选中方案: ${candidates.joinToString()} (当前=$fallbackActual)"
+        lastError = "候选探针为空: ${candidates.joinToString()}"
         return false
     }
 
