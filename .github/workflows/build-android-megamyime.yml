@@ -31,6 +31,10 @@ jobs:
 
       - name: Apply megaMyIME patches & modules
         run: |
+          export MEGA_VERSION_CODE=$((20270000 + GITHUB_RUN_NUMBER))
+          export MEGA_VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
+          echo "MEGA_VERSION_CODE=${MEGA_VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "MEGA_VERSION_NAME=${MEGA_VERSION_NAME}" >> "$GITHUB_ENV"
           python3 android/apply_megamyime_patch.py trime-src
 
       - name: Fetch official v3.3.13 prebuilt arm64-v8a JNI libs
@@ -128,6 +132,8 @@ jobs:
           HOST="${DEPLOY_HOST:-198.44.178.50}"
           USER="${DEPLOY_USER:-root}"
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          printf '{"version_code": %s, "version_name": "%s"}\n' "$MEGA_VERSION_CODE" "$MEGA_VERSION_NAME" > megaMyIME.meta.json
           scp megaMyIME.apk "${USER}@${HOST}:/var/www/study/rime/megaMyIME.apk.tmp"
+          scp megaMyIME.meta.json "${USER}@${HOST}:/var/www/study/rime/megaMyIME.meta.json"
           ssh "${USER}@${HOST}" \
             "mv /var/www/study/rime/megaMyIME.apk.tmp /var/www/study/rime/megaMyIME.apk && BUILD_FULL_ZIP=0 /opt/rime-builder/build.sh"

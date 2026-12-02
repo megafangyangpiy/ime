@@ -236,6 +236,14 @@ def file_info(rel_path):
     }
 
 mega_apk = file_info("megaMyIME.apk")
+meta_path = os.path.join(out_dir, "megaMyIME.meta.json")
+if mega_apk and os.path.isfile(meta_path):
+    try:
+        mega_meta = json.load(open(meta_path, "r", encoding="utf-8"))
+        mega_apk["version_code"] = int(mega_meta.get("version_code", 0))
+        mega_apk["version_name"] = str(mega_meta.get("version_name", ""))
+    except Exception:
+        pass
 trime_apk = file_info("Trime.apk")
 win_setup = file_info("windows/megaMyIME-Setup.exe")
 weasel_exe = file_info("windows/weasel-installer.exe")
