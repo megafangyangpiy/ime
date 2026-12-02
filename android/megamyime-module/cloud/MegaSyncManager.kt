@@ -16,9 +16,9 @@ import java.security.MessageDigest
  * 严格遵守「互通开关」：
  * - 当 config.syncEnabled == false（且非 force 手动触发）时直接返回，零网络请求；
  * - 同步流程完全依赖 Rime 原生文本快照合并机制：
- *   1. 调用 Rime.syncUserData() 导出本机 sync/<deviceId>/*.userdb.txt；
+ *   1. 调用 Rime.syncUserData() 导出本机 sync 目录下的 userdb.txt；
  *   2. 上传本机快照与个人固定短语 custom_phrase.txt 至私有服务器；
- *   3. 拉取其他设备（如 win-pc）的快照至本地 sync/<otherId>/；
+ *   3. 拉取其他设备（如 win-pc）的快照至本地 sync 对应目录；
  *   4. 若有新快照，再次调用 Rime.syncUserData() 完成无冲突合并。
  */
 class MegaSyncManager(
