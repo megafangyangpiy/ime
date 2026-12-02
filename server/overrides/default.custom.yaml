@@ -1,0 +1,7 @@
+# megaMyIME 统一方案覆写（双端共用，绝不改上游 default.yaml）
+# 同时开启 26 键（wanxiang）与 T9 九宫格（wanxiang_t9）
+patch:
+  schema_list:
+    - schema: wanxiang
+    - schema: wanxiang_t9
+  menu/page_size: 6

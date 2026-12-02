@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.part
+*.tmp
+*.apk
+*.exe
+*.jks
+keystore.properties
+trime-src/
+windows/dist/
+windows/build/
+windows/dist_installer/
+*.spec
+.DS_Store
+Thumbs.db

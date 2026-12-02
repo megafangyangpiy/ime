@@ -1,0 +1,132 @@
+# megaMyIME 安卓专属 APK 全自动构建流水线
+#
+# 使用方式：
+#   只需把本仓库（E:\shurufa）推送到你的 GitHub 私有仓库，无需手动 Fork osfans/trime！
+#   本工作流会自动拉取 osfans/trime v3.3.13 → 注入 megaMyIME 模块 → 编译签名 arm64 APK
+#   → 若配置了 DEPLOY_SSH_KEY，自动发布到 https://study.megarecharge.org/rime/megaMyIME.apk
+
+name: Build Android megaMyIME APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-android-megamyime.yml'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    env:
+      TRIME_TAG: v3.3.13
+      BUILD_ABI: arm64-v8a
+    steps:
+      - name: Checkout megaMyIME repo
+        uses: actions/checkout@v4
+
+      - name: Clone osfans/trime (${{ env.TRIME_TAG }})
+        run: |
+          git clone --depth 1 --branch "$TRIME_TAG" --recurse-submodules --shallow-submodules \
+            https://github.com/osfans/trime.git trime-src
+
+      - name: Apply megaMyIME patches & modules
+        run: |
+          python3 android/apply_megamyime_patch.py trime-src
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+          cache-dependency-path: |
+            trime-src/**/*.gradle*
+            trime-src/**/gradle-wrapper.properties
+            trime-src/gradle/libs.versions.toml
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools cmake;4.1.2'
+
+      - name: Calculate JNI cache hash
+        id: cache-hash
+        working-directory: trime-src
+        run: ./gradlew :app:calculateNativeCacheHash
+
+      - name: Restore JNI prebuilt cache
+        uses: actions/cache@v4
+        id: jni-cache
+        with:
+          path: trime-src/app/prebuilt
+          key: megamyime-jni-arm64-${{ env.TRIME_TAG }}-${{ steps.cache-hash.outputs.native-cache-hash }}
+
+      - name: Setup signing keystore
+        working-directory: trime-src
+        run: |
+          if [ -n "${{ secrets.SIGNING_KEY }}" ]; then
+            cat << EOF > keystore.properties
+            keyBase64=${{ secrets.SIGNING_KEY }}
+            storePassword=${{ secrets.KEY_STORE_PASSWORD }}
+            keyAlias=${{ secrets.ALIAS }}
+            keyPassword=${{ secrets.KEY_PASSWORD }}
+          EOF
+            echo "Using repository signing keystore."
+          else
+            # 未配置正式签名 Secrets 时，自动生成临时测试签名（正式日用建议在 Secrets 固定同一份 keystore 以便覆盖升级）
+            keytool -genkeypair -v -keystore temp-release.jks -alias megamyime \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass megamyime123 -keypass megamyime123 \
+              -dname "CN=megaMyIME, OU=Personal, O=megaMyIME, C=CN"
+            KEY_B64=$(base64 -w 0 temp-release.jks)
+            cat << EOF > keystore.properties
+            keyBase64=$KEY_B64
+            storePassword=megamyime123
+            keyAlias=megamyime
+            keyPassword=megamyime123
+          EOF
+            echo "::warning::未配置 SIGNING_KEY，已使用临时签名。建议后续配置固定签名以便免卸载升级。"
+          fi
+
+      - name: Build megaMyIME arm64 Release APK
+        working-directory: trime-src
+        run: make release
+
+      - name: Cache compiled JNI libs
+        if: ${{ !steps.jni-cache.outputs.cache-hit }}
+        working-directory: trime-src
+        run: |
+          mkdir -p app/prebuilt
+          cp -R app/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib app/prebuilt
+
+      - name: Collect megaMyIME.apk
+        run: |
+          APK=$(find trime-src/app/build/outputs/apk/release -name '*arm64-v8a*.apk' | head -n 1)
+          test -n "$APK"
+          cp "$APK" megaMyIME.apk
+          ls -lh megaMyIME.apk
+
+      - name: Upload megaMyIME.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: megaMyIME-arm64-apk
+          path: megaMyIME.apk
+          retention-days: 90
+
+      - name: Publish megaMyIME.apk to 198.44.178.50 (optional)
+        if: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          HOST="${DEPLOY_HOST:-198.44.178.50}"
+          USER="${DEPLOY_USER:-root}"
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          scp megaMyIME.apk "${USER}@${HOST}:/var/www/study/rime/megaMyIME.apk.tmp"
+          ssh "${USER}@${HOST}" \
+            "mv /var/www/study/rime/megaMyIME.apk.tmp /var/www/study/rime/megaMyIME.apk && BUILD_FULL_ZIP=0 /opt/rime-builder/build.sh"

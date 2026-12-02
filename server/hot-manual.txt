@@ -1,0 +1,12 @@
+# megaMyIME 手动热词表（UTF-8）
+# 格式：
+#   词语                    （自动注音）
+#   词语<TAB>pin yin         （手动指定多音字读音）
+#   词语<TAB>pin yin<TAB>权重（默认权重 10000）
+#
+# 示例（可按自己常用词随时增减）：
+大模型	da mo xing	12000
+智能体	zhi neng ti	12000
+上下文	shang xia wen	10000
+热部署	re bu shu	10000
+端到端	duan dao duan	10000

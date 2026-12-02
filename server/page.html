@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>megaMyIME · 私有双端输入法中心</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f5f7fb; --card: #ffffff; --fg: #181c24; --muted: #667085; --accent: #2563eb; --accent-soft: #eff6ff; --border: rgba(0,0,0,.07); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0e1117; --card: #161b22; --fg: #e6edf3; --muted: #8b949e; --accent: #4f8cff; --accent-soft: #1b283f; --border: rgba(255,255,255,.08); }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 16px 48px; max-width: 680px; margin-inline: auto; font: 15px/1.6 -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--fg); }
+  header { margin-bottom: 18px; }
+  h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: -.02em; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; margin: 14px 0; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+  .btn { display: block; width: 100%; text-align: center; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 15px; }
+  .btn.sec { background: var(--accent-soft); color: var(--accent); }
+  .btn:active { transform: scale(.99); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .stat { background: var(--bg); padding: 10px 12px; border-radius: 10px; }
+  .stat b { display: block; font-size: 16px; }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; background: rgba(127,127,127,.14); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+  pre { background: var(--bg); padding: 12px; border-radius: 10px; overflow-x: auto; font-size: 12.5px; margin: 10px 0 0; border: 1px solid var(--border); }
+  ul { padding-left: 18px; margin: 8px 0 0; }
+  li { margin: 5px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>megaMyIME</h1>
+  <div class="muted">离线万象拼音 + 373M 上下文纠歧模型 · 26键 &amp; 九宫格 · 私有双端互通</div>
+  <div class="pill-row">
+    <span class="pill" id="verPill">加载版本中…</span>
+    <span class="pill" id="hotPill">热词加载中…</span>
+    <span class="pill">零按键上传</span>
+  </div>
+</header>
+
+<div class="card">
+  <h2>1. 安卓端（主力）</h2>
+  <div class="muted" id="androidDesc">推荐直接安装专属一体化 APK，内置分层增量热词更新与双端互通开关。</div>
+  <a class="btn" id="primaryApkBtn" href="Trime.apk" download>下载安装包…</a>
+  <a class="btn sec" id="deltaBtn" href="dicts-delta.zip" download>下载增量词库包（不含模型）<span id="deltaSize"></span></a>
+  <div class="grid">
+    <div class="stat"><span class="muted">语法模型（仅首次下）</span><b id="modelSize">--</b></div>
+    <div class="stat"><span class="muted">日常热词增量包</span><b id="deltaSizeBox">--</b></div>
+  </div>
+  <ul class="muted">
+    <li>已同时启用 <code>wanxiang</code>（26 键）与 <code>wanxiang_t9</code>（九宫格）。</li>
+    <li>安装 <b>megaMyIME.apk</b> 后，在 App 内一键更新词库和开关双端互通，无需手动解压。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>2. Windows 端（双击安装包 / 小狼毫）</h2>
+  <div class="muted" id="winDesc">与安卓共用同一份词库、热词与 373M 语法模型，右键托盘一键开关双端互通。</div>
+  <a class="btn" id="winPrimaryBtn" href="windows/weasel-installer.exe" download>下载小狼毫安装程序 <span id="weaselSize"></span></a>
+  <div id="winPsBlock">
+    <pre><code># 装好小狼毫后，在 PowerShell 运行一键接入脚本：
+irm https://study.megarecharge.org/rime/windows/install-windows.ps1 | iex</code></pre>
+  </div>
+</div>
+
+<div class="card">
+  <h2>3. 完整离线包（手动兜底）</h2>
+  <div class="muted">如需完全手动解压到 <code>/rime</code>，可直接下载包含模型的完整包或单独下载模型文件：</div>
+  <a class="btn sec" href="model/wanxiang-lts-zh-hans.gram" download>单独下载 373M 语法模型</a>
+  <a class="btn sec" id="fullBtn" href="rime-latest.zip" download>下载完整整合包 <span id="fullSize"></span></a>
+</div>
+
+<div class="muted" id="meta" style="text-align:center;margin-top:18px;"></div>
+
+<script>
+const fmt = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+fetch('manifest.json', { cache: 'no-store' }).then(r => r.json()).then(m => {
+  document.getElementById('verPill').textContent = '版本 ' + m.version;
+  document.getElementById('hotPill').textContent = '热词 ' + (m.hotword_count || 0) + ' 条';
+
+  const mega = m.clients && m.clients.android_megamyime;
+  const trime = m.clients && m.clients.android_trime_fallback;
+  const btn = document.getElementById('primaryApkBtn');
+  if (mega) {
+    btn.href = mega.path;
+    btn.textContent = '下载 megaMyIME 专属版 APK (' + fmt(mega.bytes) + ')';
+  } else if (trime) {
+    btn.href = trime.path;
+    btn.textContent = '下载同文 Trime APK (' + fmt(trime.bytes) + ')';
+    document.getElementById('androidDesc').textContent = 'megaMyIME 专属 APK 尚未发布，当前提供同文 Trime 作为过渡版。';
+  }
+
+  if (m.layers.model) document.getElementById('modelSize').textContent = fmt(m.layers.model.bytes);
+  if (m.layers.delta) {
+    document.getElementById('deltaSize').textContent = ' (' + fmt(m.layers.delta.bytes) + ')';
+    document.getElementById('deltaSizeBox').textContent = fmt(m.layers.delta.bytes);
+  }
+  if (m.layers.full) {
+    document.getElementById('fullSize').textContent = ' (' + fmt(m.layers.full.bytes) + ')';
+  } else {
+    document.getElementById('fullBtn').style.display = 'none';
+  }
+  const winSetup = m.clients && m.clients.windows_setup;
+  const winBtn = document.getElementById('winPrimaryBtn');
+  if (winSetup) {
+    winBtn.href = winSetup.path;
+    winBtn.textContent = '下载 Windows 一键安装包 megaMyIME-Setup.exe (' + fmt(winSetup.bytes) + ')';
+    document.getElementById('winDesc').textContent = '免装 Python、免命令行：双击下一步即可自动配置小狼毫 + 托盘助手 + 373M 词库模型。';
+    document.getElementById('winPsBlock').style.display = 'none';
+  } else if (m.clients && m.clients.windows_weasel) {
+    winBtn.classList.add('sec');
+    document.getElementById('weaselSize').textContent = ' (' + fmt(m.clients.windows_weasel.bytes) + ')';
+  }
+  document.getElementById('meta').textContent = '构建时间 (UTC)：' + m.built;
+}).catch(() => {
+  document.getElementById('verPill').textContent = '等待首次构建';
+});
+</script>
+</body>
+</html>

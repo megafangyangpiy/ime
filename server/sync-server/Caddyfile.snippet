@@ -1,0 +1,12 @@
+# 将以下片段合入你服务器 Caddyfile 对应的 study.megarecharge.org 站点块内：
+
+# 1. 静态词库包、模型、APK 与 manifest.json（已有 /var/www/study/rime 时保留即可）
+handle_path /rime/* {
+    root * /var/www/study/rime
+    file_server
+}
+
+# 2. 私有双端词库互通 API（需 Bearer Token 鉴权）
+handle /rime-sync/* {
+    reverse_proxy 127.0.0.1:8765
+}
