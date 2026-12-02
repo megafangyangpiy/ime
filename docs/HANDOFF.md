@@ -1,7 +1,7 @@
 # megaMyIME 项目交接文档（Handoff）
 
 > 更新时间：2026-12-02  
-> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.13`，永久固定签名已生效，提交 `1be1098`）  
+> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.15`，永久固定签名已生效，提交 `94aab57`）  
 > GitHub 仓库：`https://github.com/megafangyangpiy/ime.git`  
 > 线上发布页：`https://study.megarecharge.org/rime/`
 
@@ -37,10 +37,10 @@
   - Token 保存在服务器 `/opt/rime-builder/sync-server/sync.env`（权限 `600`，严禁写入 Git）。
 - **精简现代下载页**（`https://study.megarecharge.org/rime/`）：主屏只留安卓/Windows 必装卡片并自动置顶当前设备，多余离线文件折叠在底部。
 
-### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.13` · 永久固定签名）
-- **工程路径**：`android-native/`（独立纯净 Android 工程，包名 `org.megarecharge.myime`，**APK 4.2 MB**，内置 10.9 万条即用型简体词库，零同文界面代码与设置残留）。
+### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.15` · 永久固定签名）
+- **工程路径**：`android-native/`（独立纯净 Android 工程，包名 `org.megarecharge.myime`，**APK 8.95 MB**，内置 **50.8 万条**融合词库——雾凇 `base+ext` + 萌娘百科 `moegirl` + 腾讯高频专名 + 万象地名名人，零同文界面代码与设置残留）。
 - **已实现模块**：
-  - **开箱即用双层词库 + Rime 引擎无竞态启动**（`engine/MegaRimeEngine.kt` + `scripts/build_builtin_dict.py`）：APK 内置 1.18 MB 高频简体词库（`mega_26` + `mega_t9`），进程启动 0.5 秒自动预热，**零下载即可秒打 26 键与九键中文**；下载完整万象词库后无缝升级至 `wanxiang` + `wanxiang_t9`。轮询等待 `Rime.getRimeStatus()` 退出 `maintenance_mode_`（`schemaId` 非空且 `!isDisabled`），彻底解决部署竞态与九键漏数字问题；并在「更多 → 引擎状态」提供一键自检。
+  - **开箱即用 50.8 万词库 + Rime 引擎探针校验**（`engine/MegaRimeEngine.kt` + `scripts/build_builtin_dict.py`）：内置 `mega_26` + `mega_t9` 大词库，版本变更时自动更新重编（约 2 秒完成），开箱即支持「明日方舟」「阿米娅」「罗德岛」「黑神话悟空」「王者荣耀」「维护权利」等专名整词首选；选方案时带真实按键候选探针校验，彻底免疫半成品 `build/`。
   - **极速镜像与断点续传下载器**（`data/MegaPackUpdater.kt`）：CNB 国内高速镜像（~4.9 MB/s）优先 + 自有服务器自动回退 + HTTP Range 断点续传 + 实时网速显示；扩展词库与 373M 语法模型独立下载。
   - **微信输入法风格 App UI**（`ui/MainActivity.kt`）：极简浅灰白分组列表 + 微信绿 `#07C160`，3 个清晰 Tab（首页 / 键盘 / 更多），全面去除冗余解释性文字；键盘页提供 26 键/九键可视化卡片与 10 组模糊拼音多选。
   - **微信输入法风格原生键盘与标点快输**（`ime/MegaKeyboardView.kt` + `KeyboardTheme.kt` + `MegaInputMethodService.kt`）：
