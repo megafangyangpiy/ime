@@ -221,13 +221,13 @@ private fun HomeTab() {
     val scope = rememberCoroutineScope()
 
     var imeEnabled by remember { mutableStateOf(isImeEnabled(ctx)) }
-    var dictReady by remember { mutableStateOf(app.rimeEngine.hasDictReady()) }
+    var fullDictReady by remember { mutableStateOf(app.rimeEngine.hasFullDictReady()) }
     var modelReady by remember { mutableStateOf(app.rimeEngine.hasGramModelReady()) }
     var hasModelPart by remember {
         mutableStateOf(File(app.rimeEngine.userDir, "wanxiang-lts-zh-hans.gram.part").let { it.isFile && it.length() > 0 })
     }
 
-    var dictStatus by remember { mutableStateOf(if (dictReady) "已就绪" else "未安装") }
+    var dictStatus by remember { mutableStateOf(if (fullDictReady) "完整词库已就绪" else "已内置 11 万常用词") }
     var dictProgress by remember { mutableIntStateOf(0) }
     var dictBusy by remember { mutableStateOf(false) }
 
@@ -244,7 +244,7 @@ private fun HomeTab() {
 
     LaunchedEffect(Unit) {
         imeEnabled = isImeEnabled(ctx)
-        dictReady = app.rimeEngine.hasDictReady()
+        fullDictReady = app.rimeEngine.hasFullDictReady()
         modelReady = app.rimeEngine.hasGramModelReady()
         runCatching {
             val res = MegaAppUpdater(prefs).checkUpdate()
@@ -299,13 +299,13 @@ private fun HomeTab() {
         item {
             GroupHeader("词库与模型")
             GroupCard {
-                // 基础词库与热词
+                // 扩展词库与热词
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        StatusDot(dictReady)
+                        StatusDot(true)
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("基础词库与热词", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text("扩展词库与热词", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             Text(dictStatus, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Button(
@@ -318,7 +318,7 @@ private fun HomeTab() {
                                             dictStatus = stage
                                             dictProgress = pct
                                         }
-                                        dictReady = app.rimeEngine.hasDictReady()
+                                        fullDictReady = app.rimeEngine.hasFullDictReady()
                                         dictStatus = res.message
                                         Toast.makeText(ctx, res.message, Toast.LENGTH_SHORT).show()
                                     } catch (e: Exception) {
@@ -331,7 +331,7 @@ private fun HomeTab() {
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         ) {
-                            Text(if (dictReady) "更新" else "下载", fontSize = 13.5.sp)
+                            Text(if (fullDictReady) "更新" else "下载", fontSize = 13.5.sp)
                         }
                     }
                     if (dictBusy || dictProgress in 1..99) {
@@ -561,8 +561,8 @@ private fun KeyboardTab() {
                                 fuzzyApplying = true
                                 scope.launch {
                                     runCatching {
-                                        val schema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
-                                        app.rimeEngine.deploy(schema, prefs)
+                                        val isT9 = prefs.layoutMode == KeyboardLayoutMode.T9_9
+                                        app.rimeEngine.deploy(isT9 = isT9, prefs = prefs)
                                     }
                                     fuzzyDirty = false
                                     fuzzyApplying = false
@@ -686,6 +686,13 @@ private fun MoreTab() {
     }
     var syncBusy by remember { mutableStateOf(false) }
     var showServerCfg by remember { mutableStateOf(false) }
+    var diagText by remember {
+        mutableStateOf(
+            app.rimeEngine.currentSchemaId.ifBlank { "未启动" } +
+                if (app.rimeEngine.lastError.isNotBlank()) " · ${app.rimeEngine.lastError}" else "",
+        )
+    }
+    var diagBusy by remember { mutableStateOf(false) }
 
     fun refreshHabit() {
         stats = habit.getStats()
@@ -705,6 +712,32 @@ private fun MoreTab() {
                 SwitchRow("上下文纠歧", ctxOn) { ctxOn = it; prefs.contextRerankEnabled = it }
                 GroupDivider()
                 SwitchRow("触控热区校准", touchOn) { touchOn = it; prefs.adaptiveTouchEnabled = it }
+                GroupDivider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("引擎状态", fontSize = 15.sp)
+                        Text(diagText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(
+                        enabled = !diagBusy,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        onClick = {
+                            diagBusy = true
+                            diagText = "自检中..."
+                            scope.launch {
+                                diagText = runCatching { app.rimeEngine.runSelfTest(prefs) }
+                                    .getOrElse { "异常: ${it.message}" }
+                                diagBusy = false
+                            }
+                        },
+                    ) {
+                        Text("自检", fontSize = 13.sp)
+                    }
+                }
             }
         }
 

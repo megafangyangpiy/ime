@@ -36,7 +36,7 @@ class MegaPackUpdater(
         onProgress: (stage: String, percent: Int) -> Unit = { _, _ -> },
     ): UpdateResult = withContext(Dispatchers.IO) {
         val userDir = engine.userDir.apply { mkdirs() }
-        ensureInstallationYaml(userDir)
+        engine.ensureInstallationYaml(prefs.deviceId)
 
         onProgress("检查词库版本...", 5)
         val baseUrl = prefs.packBaseUrl.trimEnd('/')
@@ -49,8 +49,8 @@ class MegaPackUpdater(
 
         var changed = false
 
-        // 1. 首次安装：优先从 CNB 高速镜像拉取 26MB 万象 Base（约 5 秒）
-        if (!engine.hasDictReady()) {
+        // 1. 首次下载完整 50万+ 万象词库：优先从 CNB 高速镜像拉取 26MB 万象 Base（约 5 秒）
+        if (!engine.hasFullDictReady()) {
             val baseZip = File(userDir, ".mega-base.zip.part")
             val deltaUrl = deltaObj?.optString("path")?.takeIf { it.isNotBlank() }?.let { "$baseUrl/$it" }
             val urls = buildList {
@@ -96,19 +96,19 @@ class MegaPackUpdater(
         // 3. 写入核心配置与模糊音覆写，并等待 Rime 真正编译部署完成
         engine.writeLocalOverrides(prefs)
         if (changed || !engine.hasCompiledBuild() || !engine.isStarted) {
-            onProgress("正在编译词库...", 85)
-            val targetSchema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
-            val ok = engine.deploy(targetSchema, prefs)
-            onProgress(if (ok) "词库已就绪" else "词库已部署", 100)
+            onProgress("正在编译完整词库（首次约 30~60 秒）...", 85)
+            val isT9 = prefs.layoutMode == KeyboardLayoutMode.T9_9
+            val ok = engine.deploy(isT9 = isT9, prefs = prefs)
+            onProgress(if (ok) "完整词库已就绪" else "已就绪", 100)
             UpdateResult(
                 updated = true,
                 version = version.ifBlank { "已安装" },
                 hotwordCount = hotwordCount,
-                message = if (hotwordCount > 0) "词库已就绪（热词 $hotwordCount 条）" else "词库已就绪",
+                message = if (hotwordCount > 0) "已就绪（热词 $hotwordCount 条）" else "完整词库已就绪",
             )
         } else {
             onProgress("已是最新", 100)
-            UpdateResult(false, version, hotwordCount, "词库已是最新")
+            UpdateResult(false, version, hotwordCount, "已是最新")
         }
     }
 
@@ -117,7 +117,7 @@ class MegaPackUpdater(
         onProgress: (stage: String, percent: Int) -> Unit = { _, _ -> },
     ): UpdateResult = withContext(Dispatchers.IO) {
         val userDir = engine.userDir.apply { mkdirs() }
-        ensureInstallationYaml(userDir)
+        engine.ensureInstallationYaml(prefs.deviceId)
 
         onProgress("检查语法模型...", 3)
         val baseUrl = prefs.packBaseUrl.trimEnd('/')
@@ -168,8 +168,8 @@ class MegaPackUpdater(
 
         if (engine.hasDictReady()) {
             onProgress("加载语法模型...", 94)
-            val targetSchema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
-            engine.deploy(targetSchema, prefs)
+            val isT9 = prefs.layoutMode == KeyboardLayoutMode.T9_9
+            engine.deploy(isT9 = isT9, prefs = prefs)
         }
         onProgress("语法模型已就绪", 100)
         UpdateResult(true, version, 0, "语法模型已就绪")
@@ -187,21 +187,6 @@ class MegaPackUpdater(
         if (endLine < 0) return
         val updated = txt.substring(0, endLine + 1) + "  - dicts/hot\n" + txt.substring(endLine + 1)
         dictFile.writeText(updated, Charsets.UTF_8)
-    }
-
-    private fun ensureInstallationYaml(userDir: File) {
-        val inst = File(userDir, "installation.yaml")
-        if (inst.isFile) return
-        val syncDir = File(userDir, "sync").absolutePath
-        inst.writeText(
-            """
-            distribution_code_name: megaMyIME
-            distribution_name: "megaMyIME"
-            installation_id: "${prefs.deviceId}"
-            sync_dir: "$syncDir"
-            """.trimIndent() + "\n",
-            Charsets.UTF_8,
-        )
     }
 
     private fun safeExtractZip(zipFile: File, dstDir: File) {

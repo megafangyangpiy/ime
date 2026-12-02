@@ -9,6 +9,7 @@ import org.megarecharge.myime.habit.MegaHabitEngine
  * 并为九宫格提供左侧有效汉语拼音音节筛选列表。
  */
 object CandidateReranker {
+    const val PUNCT_CANDIDATE_INDEX = -2
 
     data class RankedCandidate(
         val text: String,

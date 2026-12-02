@@ -20,13 +20,11 @@ import org.megarecharge.myime.engine.MegaRimeEngine
 import org.megarecharge.myime.ui.MainActivity
 
 /**
- * megaMyIME 原生 Android 输入法服务。
- *
- * 保障：
- * - 26 键与九宫格（T9）无缝切换；九键切英文自动切为 26 键英文键盘，切中文回到九键；
- * - 每次按键/选词读取光标前文（getTextBeforeCursor），驱动跨词上下文重排；
- * - 密码框自动停学并直通英文；
- * - 引擎未就绪或部署中不吞键。
+ * megaMyIME 原生 Android 输入法服务：
+ * - 内置 11 万简体词库兜底 + 完整万象词库无缝升级，确保 26 键与九键开机即出中文，九键绝不漏出纯数字；
+ * - 成对标点（“”、（）、《》、【】）自动将光标移入括号/引号中间；
+ * - 拼写中途直接点标点自动先上屏首选词再跟标点；
+ * - 跨词上下文重排 + 四层个人习惯自学习（密码框自动停学）。
  */
 class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardActionListener {
 
@@ -52,8 +50,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     private var lastCommittedCode: String? = null
     private var lastCommitTsMs: Long = 0L
 
-    private fun targetSchema(): String =
-        if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
+    private fun wantT9(): Boolean = prefs.layoutMode == KeyboardLayoutMode.T9_9
 
     override fun onCreateInputView(): View {
         keyboardView = MegaKeyboardView(this, prefs, app.clipboard, this)
@@ -68,6 +65,10 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         if (isPasswordField) {
             isEnglishMode = true
             keyboardView.setEnglishMode(true)
+        } else if (isEnglishMode && wantT9()) {
+            // 新输入框若是九键默认回到中文九键
+            isEnglishMode = false
+            keyboardView.setEnglishMode(false)
         }
         ensureEngineReady(clearComp = true)
     }
@@ -75,11 +76,9 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     private fun ensureEngineReady(clearComp: Boolean = false) {
         refreshKeyboardUi()
         scope.launch {
-            if (engine.hasDictReady()) {
-                runCatching {
-                    engine.ensureStarted(targetSchema(), prefs)
-                    if (clearComp) engine.clearComposition()
-                }
+            runCatching {
+                engine.ensureStarted(isT9 = wantT9(), prefs = prefs)
+                if (clearComp) engine.clearComposition()
             }
             refreshKeyboardUi()
         }
@@ -193,22 +192,31 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         resetTurnState()
     }
 
+    /** 输出符号；若为成对括号/引号（如 “”、（）），自动把光标移入中间。 */
+    private fun commitSymbolSmart(symbol: String) {
+        val ic = currentInputConnection ?: return
+        ic.commitText(symbol, 1)
+        if (symbol in PAIRED_SYMBOLS) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+        }
+    }
+
     // ===== KeyboardActionListener =====
 
     override fun onLetterKey(char: Char, normDx: Float, normDy: Float) {
-        if (isEnglishMode || isPasswordField || !engine.hasDictReady() || engine.isDeploying) {
+        if (isEnglishMode || isPasswordField || char.isUpperCase()) {
             currentInputConnection?.commitText(char.toString(), 1)
             return
         }
         pendingTouchSamples += Triple(char, normDx, normDy)
         val prevCode = currentRawInput
         scope.launch {
-            if (!engine.isStarted || engine.currentSchemaId != "wanxiang") {
-                engine.ensureStarted("wanxiang", prefs)
+            if (!engine.isCurrentSchemaMatching(isT9 = false)) {
+                engine.ensureStarted(isT9 = false, prefs = prefs)
+                refreshBannerOnly()
             }
             val snap = engine.processKey(char.code)
             if (!snap.handled && !snap.isComposing && snap.commitText.isNullOrEmpty()) {
-                // 永不吞键：若引擎未能消费，直接直出字母
                 currentInputConnection?.commitText(char.toString(), 1)
             } else {
                 applySnapshot(snap, prevCode + char)
@@ -217,32 +225,39 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     override fun onT9Digit(digit: Char) {
-        if (isPasswordField || !engine.hasDictReady() || engine.isDeploying) {
+        if (isPasswordField) {
             currentInputConnection?.commitText(digit.toString(), 1)
             return
         }
         currentT9Digits += digit
         val prevCode = currentRawInput
         scope.launch {
-            if (!engine.isStarted || engine.currentSchemaId != "wanxiang_t9") {
-                engine.ensureStarted("wanxiang_t9", prefs)
+            // 确保九键方案（wanxiang_t9 或内置 mega_t9）已就绪，绝不把九键按键当纯数字直接打上屏
+            if (!engine.isCurrentSchemaMatching(isT9 = true)) {
+                engine.ensureStarted(isT9 = true, prefs = prefs)
+                refreshBannerOnly()
             }
             val snap = engine.processKey(digit.code)
             if (!snap.handled && !snap.isComposing && snap.commitText.isNullOrEmpty()) {
+                // 若此时恰好后台在切换词库，回退本次数字计数并温和提示，绝不乱输纯数字
                 currentT9Digits = currentT9Digits.dropLast(1)
-                currentInputConnection?.commitText(digit.toString(), 1)
+                refreshBannerOnly()
             } else {
                 applySnapshot(snap, prevCode + digit)
             }
         }
     }
 
+    private fun refreshBannerOnly() {
+        if (!::keyboardView.isInitialized) return
+        val offsets = if (prefs.adaptiveTouchEnabled) habit.loadAllTouchOffsets() else emptyMap()
+        keyboardView.updateStatusBanner(offsets, engine.hasDictReady(), engine.isDeploying)
+    }
+
     override fun onT9SyllableLocked(syllable: String) {
-        // wanxiang_t9 原生支持小写拼音字母 + 剩余 T9 数字混输，无需切换 schema！
         scope.launch {
-            if (!engine.hasDictReady() || engine.isDeploying) return@launch
-            if (!engine.isStarted || engine.currentSchemaId != "wanxiang_t9") {
-                engine.ensureStarted("wanxiang_t9", prefs)
+            if (!engine.isCurrentSchemaMatching(isT9 = true)) {
+                engine.ensureStarted(isT9 = true, prefs = prefs)
             }
             val restDigits = currentT9Digits.drop(syllable.length)
             t9LockedPrefix += syllable
@@ -258,18 +273,25 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     override fun onCommitDirect(text: String) {
+        // 拼写中文中途直接点/滑标点：先将当前首选词自动上屏，再紧跟输出该标点（微信输入法流畅逻辑）
         if (currentRawInput.isNotEmpty() && engine.isStarted && !engine.isDeploying) {
             val codeSnapshot = currentRawInput
+            val topCand = latestRankedCandidates.firstOrNull()
             scope.launch {
-                val snap = engine.commitComposition()
-                if (!snap.commitText.isNullOrEmpty()) {
-                    commitAndLearn(snap.commitText, codeSnapshot)
+                if (topCand != null) {
+                    engine.clearComposition()
+                    commitAndLearn(topCand.text, codeSnapshot)
+                } else {
+                    val snap = engine.commitComposition()
+                    if (!snap.commitText.isNullOrEmpty()) {
+                        commitAndLearn(snap.commitText, codeSnapshot)
+                    }
                 }
-                currentInputConnection?.commitText(text, 1)
+                commitSymbolSmart(text)
                 keyboardView.updateComposing("", emptyList(), "")
             }
         } else {
-            currentInputConnection?.commitText(text, 1)
+            commitSymbolSmart(text)
         }
     }
 
@@ -344,6 +366,10 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             if (candidate.rimeIndex >= 0) {
                 val snap = engine.selectCandidate(candidate.rimeIndex)
                 applySnapshot(snap, codeSnapshot)
+            } else if (candidate.rimeIndex == CandidateReranker.PUNCT_CANDIDATE_INDEX) {
+                // 九键 1 键弹出的快捷标点候选条
+                commitSymbolSmart(candidate.text)
+                keyboardView.updateComposing("", emptyList(), "")
             } else {
                 engine.clearComposition()
                 commitAndLearn(candidate.text, codeSnapshot)
@@ -353,6 +379,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     override fun onCandidateLongPress(candidate: CandidateReranker.RankedCandidate) {
+        if (candidate.rimeIndex == CandidateReranker.PUNCT_CANDIDATE_INDEX) return
         val codeSnapshot = currentRawInput
         val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(candidate.text)
@@ -392,11 +419,9 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     override fun onToggleLayout(newMode: KeyboardLayoutMode) {
         prefs.layoutMode = newMode
         isEnglishMode = false
-        val schema = if (newMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
+        val isT9 = newMode == KeyboardLayoutMode.T9_9
         scope.launch {
-            if (engine.hasDictReady() && !engine.isDeploying) {
-                runCatching { engine.ensureStarted(schema, prefs) }
-            }
+            runCatching { engine.switchMode(isT9 = isT9, prefs = prefs) }
             resetTurnState()
             keyboardView.updateComposing("", emptyList(), "")
         }
@@ -415,5 +440,9 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
 
     override fun onHideKeyboard() {
         requestHideSelf(0)
+    }
+
+    companion object {
+        private val PAIRED_SYMBOLS = setOf("“”", "‘’", "（）", "【】", "《》", "\"\"", "''", "()", "[]", "{}")
     }
 }

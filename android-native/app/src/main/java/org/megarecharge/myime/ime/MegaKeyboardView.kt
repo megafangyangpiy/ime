@@ -34,10 +34,9 @@ import kotlin.math.hypot
 
 /**
  * megaMyIME 微信输入法风格原生键盘视图：
- * - 极简浅灰底 + 纯白立体圆角键帽 + 微信绿主交互色；
- * - 26 键全拼（支持 EMA 动态热区、上排上滑数字、空格滑移光标、退格左滑删词、纯白放大气泡）；
- * - 九宫格 T9（左侧标点/拼音切分锁定列 + 3×3 大白键帽 + 右侧连删退格/重输/发送 + 切英文自动转 26 键英文）；
- * - 清爽顶部工具栏 / 候选条 / 多行展开 / 符号数字 / 剪贴板 / Emoji 面板。
+ * - 26 键全键盘上滑快输：上排数字 1-0，中下排常用标点与成对引号/括号（自动光标居中），，/。上滑秒出 ！/？；
+ * - 九宫格 T9：左侧常驻高频标点滑动列、1 键顶栏标点快选、123 键直达 3×3 数字小键盘；
+ * - 分类符号面板（常用 / 数字小键盘 / 中文 / 英文 / 序号数学）+ 剪贴板 + Emoji。
  */
 class MegaKeyboardView(
     context: Context,
@@ -65,11 +64,18 @@ class MegaKeyboardView(
         fun onHideKeyboard()
     }
 
-    private enum class PanelMode { KEYBOARD, EXPANDED_CANDIDATES, SYMBOLS, CLIPBOARD, EMOJI }
+    private enum class PanelMode { KEYBOARD, EXPANDED_CANDIDATES, SYMBOLS, NUMPAD, CLIPBOARD, EMOJI }
+    private enum class SymCategory(val label: String) {
+        COMMON("常用"),
+        CHINESE("中文"),
+        ENGLISH("英文"),
+        MATH("序号"),
+    }
 
     private var palette = KeyboardTheme.resolve(context, prefs.themeId)
     private var layoutMode = prefs.layoutMode
     private var panelMode = PanelMode.KEYBOARD
+    private var symCategory = SymCategory.COMMON
     private var isEnglishMode = false
     private var isShiftUpper = false
     private var candidates: List<CandidateReranker.RankedCandidate> = emptyList()
@@ -95,6 +101,7 @@ class MegaKeyboardView(
     private val expandedGridScroll: ScrollView
     private val expandedGrid: LinearLayout
     private val symbolPanel: LinearLayout
+    private val numpadPanel: LinearLayout
     private val clipPanel: LinearLayout
     private val emojiPanel: LinearLayout
     private val modeSwitchChip: TextView
@@ -136,21 +143,19 @@ class MegaKeyboardView(
         orientation = VERTICAL
         setBackgroundColor(palette.bg)
 
-        // 0. 极简状态横幅（仅未下载词库或部署中显示）
         setupBanner = TextView(context).apply {
-            text = "点击下载词库"
-            textSize = 13f
+            text = "正在编译词库..."
+            textSize = 12.5f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(palette.accentText)
             setBackgroundColor(palette.accentBg)
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             visibility = View.GONE
             setOnClickListener { listener.onOpenAppSettings() }
         }
         addView(setupBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // 1. 极简拼音编码条（仅打字时显示）
         preeditBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -175,7 +180,6 @@ class MegaKeyboardView(
         preeditBar.addView(preeditClearBtn)
         addView(preeditBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // 2. 顶部 44dp 工具栏 / 候选条
         topStrip = FrameLayout(context).apply {
             setBackgroundColor(palette.toolbarBg)
         }
@@ -194,10 +198,6 @@ class MegaKeyboardView(
             listener.onToggleLayout(next)
         }
         toolbarRow.addView(modeSwitchChip)
-        toolbarRow.addView(makeToolbarChip("剪贴板") {
-            haptic()
-            toggleSubPanel(PanelMode.CLIPBOARD)
-        })
         toolbarRow.addView(makeToolbarChip("符号") {
             haptic()
             toggleSubPanel(PanelMode.SYMBOLS)
@@ -205,6 +205,10 @@ class MegaKeyboardView(
         toolbarRow.addView(makeToolbarChip("表情") {
             haptic()
             toggleSubPanel(PanelMode.EMOJI)
+        })
+        toolbarRow.addView(makeToolbarChip("剪贴板") {
+            haptic()
+            toggleSubPanel(PanelMode.CLIPBOARD)
         })
         toolbarRow.addView(View(context), LayoutParams(0, 1, 1f))
         toolbarRow.addView(makeToolbarChip("设置") {
@@ -237,18 +241,20 @@ class MegaKeyboardView(
             gravity = Gravity.CENTER
             setOnClickListener {
                 haptic()
-                toggleSubPanel(PanelMode.EXPANDED_CANDIDATES)
+                if (candidates.firstOrNull()?.rimeIndex == CandidateReranker.PUNCT_CANDIDATE_INDEX) {
+                    updateComposing("", emptyList(), "")
+                } else {
+                    toggleSubPanel(PanelMode.EXPANDED_CANDIDATES)
+                }
             }
         }
         candidateRow.addView(candidateScroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         candidateRow.addView(expandBtn, LayoutParams(dp(42), LayoutParams.MATCH_PARENT))
         topStrip.addView(candidateRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // 极细分隔线
         topDivider = View(context).apply { setBackgroundColor(palette.divider) }
         addView(topDivider, LayoutParams(LayoutParams.MATCH_PARENT, 1))
 
-        // 3. 主键盘区域
         bodyContainer = FrameLayout(context)
         addView(bodyContainer, LayoutParams(LayoutParams.MATCH_PARENT, computeBodyHeight()))
 
@@ -267,6 +273,9 @@ class MegaKeyboardView(
         symbolPanel = LinearLayout(context).apply { orientation = VERTICAL }
         buildSymbolPanel()
 
+        numpadPanel = LinearLayout(context).apply { orientation = HORIZONTAL }
+        buildNumpadPanel()
+
         clipPanel = LinearLayout(context).apply { orientation = VERTICAL }
         emojiPanel = LinearLayout(context).apply { orientation = VERTICAL }
         buildEmojiPanel()
@@ -275,6 +284,7 @@ class MegaKeyboardView(
         bodyContainer.addView(t9Root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         bodyContainer.addView(expandedGridScroll, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         bodyContainer.addView(symbolPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        bodyContainer.addView(numpadPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         bodyContainer.addView(clipPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         bodyContainer.addView(emojiPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -283,7 +293,7 @@ class MegaKeyboardView(
     }
 
     private fun computeBodyHeight(): Int {
-        val base = dp(232)
+        val base = dp(234)
         return (base * prefs.keyboardHeightPercent) / 100
     }
 
@@ -305,24 +315,32 @@ class MegaKeyboardView(
         qwertyCanvas.invalidate()
     }
 
-    fun refreshPreferences(
+    fun updateStatusBanner(
         offsets: Map<Char, MegaHabitEngine.TouchOffset>,
         dictReady: Boolean,
-        isDeploying: Boolean = false,
+        isDeploying: Boolean,
     ) {
         touchOffsets = offsets
-        layoutMode = prefs.layoutMode
         when {
             isDeploying -> {
                 setupBanner.text = "正在编译词库..."
                 setupBanner.visibility = View.VISIBLE
             }
             !dictReady -> {
-                setupBanner.text = "点击下载词库"
+                setupBanner.text = "点击打开设置"
                 setupBanner.visibility = View.VISIBLE
             }
             else -> setupBanner.visibility = View.GONE
         }
+    }
+
+    fun refreshPreferences(
+        offsets: Map<Char, MegaHabitEngine.TouchOffset>,
+        dictReady: Boolean,
+        isDeploying: Boolean = false,
+    ) {
+        layoutMode = prefs.layoutMode
+        updateStatusBanner(offsets, dictReady, isDeploying)
         modeSwitchChip.text = if (layoutMode == KeyboardLayoutMode.QWERTY_26) "九键" else "26键"
         applyThemeAndSize()
         syncVisiblePanel()
@@ -335,14 +353,23 @@ class MegaKeyboardView(
         syncVisiblePanel()
     }
 
+    /** 九键 1 键：直接在候选栏弹出常用标点快选条，不打断九键输入。 */
+    private fun showQuickPunctCandidates() {
+        val quick = listOf("，", "。", "？", "！", "、", "：", "；", "“”", "（）", "《》", "…", "～", "—", "@", ".")
+            .map { CandidateReranker.RankedCandidate(it, CandidateReranker.PUNCT_CANDIDATE_INDEX) }
+        updateComposing("", quick, "")
+    }
+
     fun updateComposing(preedit: String, ranked: List<CandidateReranker.RankedCandidate>, t9Digits: String) {
         candidates = ranked
+        val isPunctStrip = ranked.firstOrNull()?.rimeIndex == CandidateReranker.PUNCT_CANDIDATE_INDEX
         val composing = preedit.isNotEmpty() || ranked.isNotEmpty()
-        isComposingNow = composing
+        isComposingNow = composing && !isPunctStrip
         preeditBar.visibility = if (preedit.isNotEmpty()) View.VISIBLE else View.GONE
         preeditText.text = preedit
         preeditText.setTextColor(palette.candidateFirstText)
         preeditClearBtn.setTextColor(palette.hintText)
+        expandBtn.text = if (isPunctStrip) "✕" else "▾"
 
         toolbarRow.visibility = if (composing) View.GONE else View.VISIBLE
         candidateRow.visibility = if (composing) View.VISIBLE else View.GONE
@@ -381,6 +408,8 @@ class MegaKeyboardView(
         renderT9Syllables()
         symbolPanel.removeAllViews()
         buildSymbolPanel()
+        numpadPanel.removeAllViews()
+        buildNumpadPanel()
         emojiPanel.removeAllViews()
         buildEmojiPanel()
     }
@@ -389,11 +418,14 @@ class MegaKeyboardView(
         panelMode = if (panelMode == target) PanelMode.KEYBOARD else target
         if (panelMode == PanelMode.CLIPBOARD) renderClipboardPanel()
         if (panelMode == PanelMode.EXPANDED_CANDIDATES) renderExpandedCandidates()
+        if (panelMode == PanelMode.SYMBOLS) {
+            symbolPanel.removeAllViews()
+            buildSymbolPanel()
+        }
         syncVisiblePanel()
     }
 
     private fun syncVisiblePanel() {
-        // 九键切英文时自动展示 26 键英文键盘（微信输入法逻辑）
         val showQwerty = panelMode == PanelMode.KEYBOARD &&
             (layoutMode == KeyboardLayoutMode.QWERTY_26 || isEnglishMode)
         val showT9 = panelMode == PanelMode.KEYBOARD &&
@@ -403,6 +435,7 @@ class MegaKeyboardView(
         t9Root.visibility = if (showT9) View.VISIBLE else View.GONE
         expandedGridScroll.visibility = if (panelMode == PanelMode.EXPANDED_CANDIDATES) View.VISIBLE else View.GONE
         symbolPanel.visibility = if (panelMode == PanelMode.SYMBOLS) View.VISIBLE else View.GONE
+        numpadPanel.visibility = if (panelMode == PanelMode.NUMPAD) View.VISIBLE else View.GONE
         clipPanel.visibility = if (panelMode == PanelMode.CLIPBOARD) View.VISIBLE else View.GONE
         emojiPanel.visibility = if (panelMode == PanelMode.EMOJI) View.VISIBLE else View.GONE
     }
@@ -485,7 +518,6 @@ class MegaKeyboardView(
     private fun buildT9Keyboard() {
         t9Root.setPadding(dp(5), dp(6), dp(5), dp(6))
 
-        // 左侧列：上部常用标点/拼音筛选列 + 底部符号键
         val leftCol = LinearLayout(context).apply { orientation = VERTICAL }
         val sylBox = FrameLayout(context).apply {
             background = keyCapDrawable(palette.funcKeyBg, palette.funcKeyBg, 6.5f)
@@ -505,10 +537,9 @@ class MegaKeyboardView(
         leftCol.addView(symBtn, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         t9Root.addView(leftCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.05f).apply { marginEnd = dp(5) })
 
-        // 中间 3×3 九宫格 + 底栏
         val centerCol = LinearLayout(context).apply { orientation = VERTICAL }
         val rows = listOf(
-            listOf("1" to "，。？", "2" to "ABC", "3" to "DEF"),
+            listOf("1" to "，。？！", "2" to "ABC", "3" to "DEF"),
             listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
             listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
         )
@@ -518,7 +549,12 @@ class MegaKeyboardView(
                 val cell = makeT9Key(sub, digit, isFunc = false) {
                     haptic()
                     if (digit == "1") {
-                        toggleSubPanel(PanelMode.SYMBOLS)
+                        // 微信九键 1 键交互：若在拼写先上屏首选，并在顶栏展开高频标点快选条
+                        if (isComposingNow) {
+                            val top = candidates.firstOrNull()
+                            if (top != null) listener.onCandidateClick(top)
+                        }
+                        showQuickPunctCandidates()
                     } else {
                         listener.onT9Digit(digit[0])
                     }
@@ -530,11 +566,10 @@ class MegaKeyboardView(
             centerCol.addView(rowView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
         }
 
-        // 底栏：[123] [空格] [英]
         val bottomRow = LinearLayout(context).apply { orientation = HORIZONTAL }
         bottomRow.addView(makeT9Key("123", "", isFunc = true) {
             haptic()
-            toggleSubPanel(PanelMode.SYMBOLS)
+            toggleSubPanel(PanelMode.NUMPAD)
         }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(5) })
         bottomRow.addView(makeT9Key("空格", "", isFunc = false) {
             haptic()
@@ -542,7 +577,6 @@ class MegaKeyboardView(
         }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.55f).apply { marginEnd = dp(5) })
         bottomRow.addView(makeT9Key("英", "", isFunc = true) {
             haptic()
-            // 微信输入法逻辑：九键点「英」自动切 26 键英文键盘
             isEnglishMode = true
             listener.onToggleEnglish(true)
             syncVisiblePanel()
@@ -551,47 +585,74 @@ class MegaKeyboardView(
         centerCol.addView(bottomRow, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         t9Root.addView(centerCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 3.65f))
 
-        // 右侧列：⌫（支持长按连删）、重输、。、发送（微信绿）
         val rightCol = LinearLayout(context).apply { orientation = VERTICAL }
         val backKey = makeT9Key("⌫", "", isFunc = true) {}
-        val repeatT9Back = object : Runnable {
+        bindRepeatBackspace(backKey)
+        rightCol.addView(backKey, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
+
+        rightCol.addView(makeT9Key("重输", "，", isFunc = true) {
+            haptic()
+            if (isComposingNow) listener.onClearComposition() else listener.onCommitDirect("，")
+        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
+
+        val periodKey = makeT9Key("。", "？", isFunc = true) {}
+        periodKey.setOnTouchListener(object : OnTouchListener {
+            var dy0 = 0f
+            override fun onTouch(v: View, ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        dy0 = ev.y
+                        haptic()
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        v.isPressed = false
+                        if (ev.y - dy0 < -dpF(24f)) listener.onCommitDirect("？") else listener.onCommitDirect("。")
+                        return true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+        rightCol.addView(periodKey, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
+
+        rightCol.addView(makeT9Key("发送", "", isAccent = true) {
+            haptic()
+            listener.onEnter()
+        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        t9Root.addView(rightCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.1f))
+    }
+
+    private fun bindRepeatBackspace(target: View) {
+        val repeatTask = object : Runnable {
             override fun run() {
                 haptic()
                 listener.onBackspace()
                 t9Handler.postDelayed(this, 65)
             }
         }
-        backKey.setOnTouchListener { v, ev ->
+        target.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
                     haptic()
                     listener.onBackspace()
-                    t9Handler.postDelayed(repeatT9Back, 360)
+                    t9Handler.postDelayed(repeatTask, 360)
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
-                    t9Handler.removeCallbacks(repeatT9Back)
+                    t9Handler.removeCallbacks(repeatTask)
                     true
                 }
                 else -> false
             }
         }
-        rightCol.addView(backKey, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
-        rightCol.addView(makeT9Key("重输", "", isFunc = true) {
-            haptic()
-            if (isComposingNow) listener.onClearComposition() else listener.onCommitDirect("，")
-        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
-        rightCol.addView(makeT9Key("。", "", isFunc = true) {
-            haptic()
-            listener.onCommitDirect("。")
-        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
-        rightCol.addView(makeT9Key("发送", "", isAccent = true) {
-            haptic()
-            listener.onEnter()
-        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        t9Root.addView(rightCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.1f))
     }
 
     private fun makeT9Key(
@@ -623,7 +684,7 @@ class MegaKeyboardView(
             textSize = when {
                 mainLabel == "⌫" -> 18f
                 mainLabel.length <= 2 -> 15.5f
-                else -> 14.5f
+                else -> 14f
             }
             typeface = when {
                 isAccent -> Typeface.DEFAULT_BOLD
@@ -644,11 +705,15 @@ class MegaKeyboardView(
 
     private fun renderT9Syllables() {
         t9SyllableList.removeAllViews()
-        val list = if (t9Syllables.isEmpty()) listOf("，", "。", "？", "！", "、", "：") else t9Syllables
+        val list = if (t9Syllables.isEmpty()) {
+            listOf("，", "。", "？", "！", "、", "：", "“”", "（）", "《》", "…", "～", "@")
+        } else {
+            t9Syllables
+        }
         list.forEachIndexed { idx, item ->
             val tv = TextView(context).apply {
                 text = item
-                textSize = if (t9Syllables.isEmpty()) 15.5f else 14.5f
+                textSize = if (t9Syllables.isEmpty()) 15f else 14.5f
                 typeface = if (t9Syllables.isNotEmpty() && idx == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 gravity = Gravity.CENTER
                 setTextColor(if (t9Syllables.isNotEmpty() && idx == 0) palette.candidateFirstText else palette.keyText)
@@ -675,50 +740,186 @@ class MegaKeyboardView(
         }
     }
 
-    // ===== 符号与数字面板 =====
+    // ===== 微信输入法风格 3×3 独立数字小键盘（输手机号/金额/验证码神器） =====
+    private fun buildNumpadPanel() {
+        numpadPanel.setPadding(dp(5), dp(6), dp(5), dp(6))
+
+        // 左侧常用运算/时间符号列
+        val leftCol = LinearLayout(context).apply { orientation = VERTICAL }
+        for (sym in listOf("+", "-", ":", "/")) {
+            leftCol.addView(makeT9Key(sym, "", isFunc = true) {
+                haptic()
+                listener.onCommitDirect(sym)
+            }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = if (sym != "/") dp(5) else 0 })
+        }
+        numpadPanel.addView(leftCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.0f).apply { marginEnd = dp(5) })
+
+        // 中间 3×4 标准数字盘
+        val centerCol = LinearLayout(context).apply { orientation = VERTICAL }
+        val numRows = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("符号", "0", "."),
+        )
+        numRows.forEachIndexed { rIdx, r ->
+            val rowView = LinearLayout(context).apply { orientation = HORIZONTAL }
+            for (item in r) {
+                val isSym = item == "符号"
+                val cell = makeT9Key(item, "", isFunc = isSym) {
+                    haptic()
+                    if (isSym) {
+                        panelMode = PanelMode.SYMBOLS
+                        syncVisiblePanel()
+                    } else {
+                        listener.onCommitDirect(item)
+                    }
+                }
+                rowView.addView(cell, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginEnd = dp(5)
+                })
+            }
+            centerCol.addView(rowView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                if (rIdx < 3) bottomMargin = dp(5)
+            })
+        }
+        numpadPanel.addView(centerCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 3.65f))
+
+        // 右侧操作列：⌫、空格、@、返回
+        val rightCol = LinearLayout(context).apply { orientation = VERTICAL }
+        val backKey = makeT9Key("⌫", "", isFunc = true) {}
+        bindRepeatBackspace(backKey)
+        rightCol.addView(backKey, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
+        rightCol.addView(makeT9Key("空格", "", isFunc = true) {
+            haptic()
+            listener.onSpace()
+        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
+        rightCol.addView(makeT9Key("@", "", isFunc = true) {
+            haptic()
+            listener.onCommitDirect("@")
+        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
+        rightCol.addView(makeT9Key("返回", "", isAccent = true) {
+            haptic()
+            panelMode = PanelMode.KEYBOARD
+            syncVisiblePanel()
+        }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        numpadPanel.addView(rightCol, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.1f))
+    }
+
+    // ===== 分类符号面板（常用 / 中文 / 英文 / 序号 + 一键切 123 小键盘） =====
     private fun buildSymbolPanel() {
         symbolPanel.setPadding(dp(6), dp(6), dp(6), dp(6))
-        val symRows = listOf(
-            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
-            listOf("，", "。", "？", "！", "、", "：", "；", "“", "”", "—"),
-            listOf("（", "）", "【", "】", "《", "》", "@", "#", "%", "&"),
-            listOf("+", "-", "*", "/", "=", "_", "~", ".", "⌫", "返回"),
-        )
-        for (r in symRows) {
+        val items = when (symCategory) {
+            SymCategory.COMMON -> listOf(
+                "，", "。", "？", "！", "、", "：", "；", "“”", "（）", "《》",
+                "【】", "…", "—", "～", "·", "@", "#", "%", "&", "*",
+                "+", "-", "=", "/", ".", ",", "?", "!", "\"\"", "()",
+            )
+            SymCategory.CHINESE -> listOf(
+                "，", "。", "？", "！", "、", "：", "；", "“”", "‘’", "（）",
+                "【】", "《》", "〈〉", "「」", "『』", "…", "—", "～", "·", "￥",
+                "℃", "‰", "§", "※", "★", "☆", "✓", "✕", "→", "←",
+            )
+            SymCategory.ENGLISH -> listOf(
+                ",", ".", "?", "!", ":", ";", "\"\"", "''", "()", "[]",
+                "{}", "<>", "/", "\\", "|", "_", "-", "+", "=", "*",
+                "@", "#", "$", "%", "^", "&", "~", "`", "€", "£",
+            )
+            SymCategory.MATH -> listOf(
+                "1.", "2.", "3.", "4.", "①", "②", "③", "④", "⑤", "⑥",
+                "⑦", "⑧", "⑨", "⑩", "±", "×", "÷", "≈", "≠", "≤",
+                "≥", "∞", "√", "°", "²", "³", "↑", "↓", "↔", "•",
+            )
+        }
+
+        // 上部 3 行 × 10 列符号网格
+        for (rIdx in 0 until 3) {
             val row = LinearLayout(context).apply { orientation = HORIZONTAL }
-            for (s in r) {
-                val isBack = s == "返回"
-                val isDel = s == "⌫"
+            for (cIdx in 0 until 10) {
+                val sym = items.getOrElse(rIdx * 10 + cIdx) { "" }
                 val btn = TextView(context).apply {
-                    text = s
-                    textSize = if (isBack) 13.5f else 16f
-                    typeface = if (isBack) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    text = sym
+                    textSize = if (sym.length >= 2) 13.5f else 16f
                     gravity = Gravity.CENTER
-                    setTextColor(if (isBack) palette.accentText else palette.keyText)
-                    background = when {
-                        isBack -> keyCapDrawable(palette.accentBg, palette.accentPressedBg, 6f)
-                        isDel -> keyCapDrawable(palette.funcKeyBg, palette.funcKeyPressedBg, 6f)
-                        else -> keyCapDrawable(palette.keyBg, palette.keyPressedBg, 6f)
-                    }
-                    layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, if (isBack) 1.5f else 1f).apply {
-                        marginEnd = dp(4)
+                    setTextColor(palette.keyText)
+                    background = keyCapDrawable(palette.keyBg, palette.keyPressedBg, 6f)
+                    layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (cIdx < 9) marginEnd = dp(4)
                     }
                     setOnClickListener {
                         haptic()
-                        when {
-                            isBack -> {
-                                panelMode = PanelMode.KEYBOARD
-                                syncVisiblePanel()
-                            }
-                            isDel -> listener.onBackspace()
-                            else -> listener.onCommitDirect(s)
-                        }
+                        listener.onCommitDirect(sym)
                     }
                 }
                 row.addView(btn)
             }
             symbolPanel.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(5) })
         }
+
+        // 底部分类栏：[常用] [中文] [英文] [序号] [123] [⌫] [返回]
+        val bottomBar = LinearLayout(context).apply { orientation = HORIZONTAL }
+        for (cat in SymCategory.entries) {
+            val active = symCategory == cat
+            val tab = TextView(context).apply {
+                text = cat.label
+                textSize = 13f
+                typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                gravity = Gravity.CENTER
+                setTextColor(if (active) palette.candidateFirstText else palette.funcText)
+                background = keyCapDrawable(
+                    if (active) palette.candidateFirstBg else palette.funcKeyBg,
+                    palette.funcKeyPressedBg,
+                    6f,
+                )
+                layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
+                setOnClickListener {
+                    haptic()
+                    symCategory = cat
+                    symbolPanel.removeAllViews()
+                    buildSymbolPanel()
+                }
+            }
+            bottomBar.addView(tab)
+        }
+        bottomBar.addView(TextView(context).apply {
+            text = "123"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(palette.funcText)
+            background = keyCapDrawable(palette.funcKeyBg, palette.funcKeyPressedBg, 6f)
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
+            setOnClickListener {
+                haptic()
+                panelMode = PanelMode.NUMPAD
+                syncVisiblePanel()
+            }
+        })
+        val delBtn = TextView(context).apply {
+            text = "⌫"
+            textSize = 16.5f
+            gravity = Gravity.CENTER
+            setTextColor(palette.funcText)
+            background = keyCapDrawable(palette.funcKeyBg, palette.funcKeyPressedBg, 6f)
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
+        }
+        bindRepeatBackspace(delBtn)
+        bottomBar.addView(delBtn)
+
+        bottomBar.addView(TextView(context).apply {
+            text = "返回"
+            textSize = 13.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(palette.accentText)
+            background = keyCapDrawable(palette.accentBg, palette.accentPressedBg, 6f)
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1.2f)
+            setOnClickListener {
+                haptic()
+                panelMode = PanelMode.KEYBOARD
+                syncVisiblePanel()
+            }
+        })
+        symbolPanel.addView(bottomBar, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     // ===== 剪贴板面板 =====
@@ -857,12 +1058,13 @@ class MegaKeyboardView(
         val code: String,
         val label: String,
         val hint: String,
+        val swipeValue: String = hint,
         val rect: RectF,
         val isFunc: Boolean = false,
         val isAccent: Boolean = false,
     )
 
-    // ===== 微信输入法风格原生 Canvas 26 键 =====
+    // ===== 微信输入法风格原生 Canvas 26 键（全键盘上滑数字与标点快输） =====
     private inner class QwertyCanvasView(ctx: Context) : View(ctx) {
 
         private val keys = ArrayList<KeyRect>(36)
@@ -875,6 +1077,7 @@ class MegaKeyboardView(
         private var activeKey: KeyRect? = null
         private var downX = 0f
         private var downY = 0f
+        private var isSwipingUpSymbol = false
         private var lastSpaceStepX = 0f
         private var isSwipingSpace = false
         private var isSwipingBackspace = false
@@ -903,9 +1106,11 @@ class MegaKeyboardView(
             val gapY = dpF(7f)
             val rowH = (h - padY * 2 - gapY * 3) / 4f
 
+            data class Spec(val code: String, val label: String, val hint: String = "", val swipe: String = hint)
+
             fun addRow(
                 rowIdx: Int,
-                items: List<Triple<String, String, String>>,
+                items: List<Spec>,
                 leftInset: Float = 0f,
                 weights: List<Float>? = null,
                 funcs: Set<String> = emptySet(),
@@ -916,41 +1121,70 @@ class MegaKeyboardView(
                 val totalWeight = weights?.sum() ?: items.size.toFloat()
                 val totalGaps = gapX * (items.size - 1)
                 var x = padX + leftInset
-                items.forEachIndexed { i, (code, label, hint) ->
+                items.forEachIndexed { i, sp ->
                     val kw = (usableW - totalGaps) * ((weights?.get(i) ?: 1f) / totalWeight)
                     keys += KeyRect(
-                        code = code,
-                        label = label,
-                        hint = hint,
+                        code = sp.code,
+                        label = sp.label,
+                        hint = sp.hint,
+                        swipeValue = sp.swipe,
                         rect = RectF(x, top, x + kw, top + rowH),
-                        isFunc = code in funcs,
-                        isAccent = code in accents,
+                        isFunc = sp.code in funcs,
+                        isAccent = sp.code in accents,
                     )
                     x += kw + gapX
                 }
             }
 
-            val r1 = "qwertyuiop".mapIndexed { i, c -> Triple(c.toString(), c.toString(), ((i + 1) % 10).toString()) }
-            val r2 = "asdfghjkl".map { c -> Triple(c.toString(), c.toString(), "") }
-            val r3 = buildList {
-                add(Triple("SHIFT", "⇧", ""))
-                "zxcvbnm".forEach { c -> add(Triple(c.toString(), c.toString(), "")) }
-                add(Triple("BACK", "⌫", ""))
+            // 上排：上滑输数字 1~0
+            val r1 = "qwertyuiop".mapIndexed { i, c ->
+                val d = ((i + 1) % 10).toString()
+                Spec(c.toString(), c.toString(), d, d)
             }
+            // 中排：上滑快输高频中文标点与成对引号/括号
+            val midHints = listOf(
+                'a' to ("~" to "～"),
+                's' to ("、" to "、"),
+                'd' to (":" to "："),
+                'f' to (";" to "；"),
+                'g' to ("()" to "（）"),
+                'h' to ("[]" to "【】"),
+                'j' to ("“”" to "“”"),
+                'k' to ("《》" to "《》"),
+                'l' to ("—" to "—"),
+            )
+            val r2 = midHints.map { (c, pair) -> Spec(c.toString(), c.toString(), pair.first, pair.second) }
+
+            // 下排：上滑快输 @ _ - / ？ ！ …
+            val botHints = listOf(
+                'z' to ("@" to "@"),
+                'x' to ("_" to "_"),
+                'c' to ("-" to "-"),
+                'v' to ("/" to "/"),
+                'b' to ("?" to "？"),
+                'n' to ("!" to "！"),
+                'm' to ("…" to "…"),
+            )
+            val r3 = buildList {
+                add(Spec("SHIFT", "⇧"))
+                botHints.forEach { (c, pair) -> add(Spec(c.toString(), c.toString(), pair.first, pair.second)) }
+                add(Spec("BACK", "⌫"))
+            }
+            // 底栏：，上滑出 ！，。上滑出 ？，123 直达数字小键盘
             val r4 = listOf(
-                Triple("SYM", "123", ""),
-                Triple("COMMA", "，", ""),
-                Triple("SPACE", "空格", ""),
-                Triple("PERIOD", "。", ""),
-                Triple("LANG", "中", ""),
-                Triple("ENTER", "发送", ""),
+                Spec("NUM", "123"),
+                Spec("COMMA", "，", "!", "！"),
+                Spec("SPACE", "空格"),
+                Spec("PERIOD", "。", "?", "？"),
+                Spec("LANG", "中"),
+                Spec("ENTER", "发送"),
             )
 
             addRow(0, r1)
             val keyW = (w - padX * 2 - gapX * 9) / 10f
             addRow(1, r2, leftInset = keyW * 0.5f)
             addRow(2, r3, weights = listOf(1.45f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1.45f), funcs = setOf("SHIFT", "BACK"))
-            addRow(3, r4, weights = listOf(1.3f, 0.9f, 3.6f, 0.9f, 1.1f, 1.6f), funcs = setOf("SYM", "LANG"), accents = setOf("ENTER"))
+            addRow(3, r4, weights = listOf(1.3f, 0.9f, 3.6f, 0.9f, 1.1f, 1.6f), funcs = setOf("NUM", "LANG"), accents = setOf("ENTER"))
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -973,8 +1207,8 @@ class MegaKeyboardView(
 
                 if (k.hint.isNotEmpty()) {
                     hintPaint.color = palette.hintText
-                    hintPaint.textSize = dpF(9.5f)
-                    canvas.drawText(k.hint, k.rect.right - dpF(6.5f), k.rect.top + dpF(11.5f), hintPaint)
+                    hintPaint.textSize = dpF(8.8f)
+                    canvas.drawText(k.hint, k.rect.right - dpF(7.5f), k.rect.top + dpF(10.5f), hintPaint)
                 }
 
                 val displayLabel = when {
@@ -998,13 +1232,13 @@ class MegaKeyboardView(
                 }
                 textPaint.typeface = if (k.isAccent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 val fm = textPaint.fontMetrics
-                val cy = k.rect.centerY() - (fm.ascent + fm.descent) / 2f
+                val cy = k.rect.centerY() + (if (k.hint.isNotEmpty() && k.code.length == 1) dpF(2f) else 0f) - (fm.ascent + fm.descent) / 2f
                 canvas.drawText(displayLabel, k.rect.centerX(), cy, textPaint)
             }
 
-            // 微信输入法风格：纯白带细边框放大悬浮气泡
+            // 按键悬浮预览（上滑时实时切换预览目标标点/数字！）
             val ak = activeKey
-            if (prefs.keyPopupPreview && ak != null && ak.code.length == 1 && !isSwipingSpace) {
+            if (prefs.keyPopupPreview && ak != null && (ak.code.length == 1 || ak.swipeValue.isNotEmpty()) && !isSwipingSpace && !ak.isFunc && !ak.isAccent) {
                 val popW = ak.rect.width() * 1.38f
                 val popH = ak.rect.height() * 1.18f
                 val cx = ak.rect.centerX().coerceIn(popW / 2f + dpF(4f), width - popW / 2f - dpF(4f))
@@ -1016,16 +1250,40 @@ class MegaKeyboardView(
                 borderPaint.strokeWidth = dpF(0.8f)
                 canvas.drawRoundRect(popRect, dpF(8f), dpF(8f), borderPaint)
 
-                textPaint.color = palette.popupText
-                textPaint.textSize = dpF(25f)
+                val previewStr = when {
+                    isSwipingUpSymbol && ak.swipeValue.isNotEmpty() -> resolveSwipeOutput(ak)
+                    isShiftUpper && ak.code.length == 1 -> ak.label.uppercase()
+                    ak.code == "COMMA" -> if (isEnglishMode) "," else "，"
+                    ak.code == "PERIOD" -> if (isEnglishMode) "." else "。"
+                    else -> ak.label
+                }
+                textPaint.color = if (isSwipingUpSymbol) palette.accentBg else palette.popupText
+                textPaint.textSize = if (previewStr.length >= 2) dpF(20f) else dpF(24f)
                 textPaint.typeface = Typeface.DEFAULT_BOLD
                 val fm = textPaint.fontMetrics
                 canvas.drawText(
-                    if (isShiftUpper) ak.label.uppercase() else ak.label,
+                    previewStr,
                     popRect.centerX(),
                     popRect.centerY() - (fm.ascent + fm.descent) / 2f,
                     textPaint,
                 )
+            }
+        }
+
+        private fun resolveSwipeOutput(k: KeyRect): String {
+            if (!isEnglishMode) return k.swipeValue
+            return when (k.swipeValue) {
+                "！" -> "!"
+                "？" -> "?"
+                "：" -> ":"
+                "；" -> ";"
+                "（）" -> "()"
+                "【】" -> "[]"
+                "“”" -> "\"\""
+                "《》" -> "<>"
+                "～" -> "~"
+                "、" -> "\\"
+                else -> k.swipeValue
             }
         }
 
@@ -1057,6 +1315,7 @@ class MegaKeyboardView(
                     downX = event.x
                     downY = event.y
                     lastSpaceStepX = event.x
+                    isSwipingUpSymbol = false
                     isSwipingSpace = false
                     isSwipingBackspace = false
                     activeKey = findBestKey(event.x, event.y)
@@ -1074,6 +1333,11 @@ class MegaKeyboardView(
                     val ak = activeKey ?: return true
                     val dx = event.x - downX
                     val dy = event.y - downY
+                    val nowSwipeUp = ak.swipeValue.isNotEmpty() && dy < -dpF(24f) && abs(dy) > abs(dx)
+                    if (nowSwipeUp != isSwipingUpSymbol) {
+                        isSwipingUpSymbol = nowSwipeUp
+                        invalidate()
+                    }
                     if (ak.code == "SPACE" && prefs.swipeSpaceCursor && abs(dx) > dpF(16f)) {
                         isSwipingSpace = true
                         val step = dpF(14f)
@@ -1096,23 +1360,24 @@ class MegaKeyboardView(
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(repeatBackspace)
                     val ak = activeKey
+                    val swipedUp = isSwipingUpSymbol
                     activeKey = null
+                    isSwipingUpSymbol = false
                     invalidate()
                     if (ak != null) {
-                        val dy = event.y - downY
                         when {
                             ak.code == "SPACE" && isSwipingSpace -> Unit
                             ak.code == "BACK" && isSwipingBackspace -> {
                                 haptic()
                                 listener.onBackspaceSwipeWord()
                             }
-                            ak.hint.isNotEmpty() && dy < -dpF(28f) -> {
-                                listener.onCommitDirect(ak.hint)
+                            swipedUp && ak.swipeValue.isNotEmpty() -> {
+                                listener.onCommitDirect(resolveSwipeOutput(ak))
                             }
                             ak.code == "BACK" -> listener.onBackspace()
                             ak.code == "SPACE" -> listener.onSpace()
                             ak.code == "ENTER" -> listener.onEnter()
-                            ak.code == "SYM" -> toggleSubPanel(PanelMode.SYMBOLS)
+                            ak.code == "NUM" -> toggleSubPanel(PanelMode.NUMPAD)
                             ak.code == "COMMA" -> listener.onCommitDirect(if (isEnglishMode) "," else "，")
                             ak.code == "PERIOD" -> listener.onCommitDirect(if (isEnglishMode) "." else "。")
                             ak.code == "SHIFT" -> {
@@ -1128,7 +1393,7 @@ class MegaKeyboardView(
                             ak.code.length == 1 -> {
                                 val normDx = (downX - ak.rect.centerX()) / ak.rect.width().coerceAtLeast(1f)
                                 val normDy = (downY - ak.rect.centerY()) / ak.rect.height().coerceAtLeast(1f)
-                                val ch = if (isEnglishMode && isShiftUpper) ak.code[0].uppercaseChar() else ak.code[0]
+                                val ch = if (isShiftUpper) ak.code[0].uppercaseChar() else ak.code[0]
                                 if (isShiftUpper) {
                                     isShiftUpper = false
                                     invalidate()
@@ -1143,6 +1408,7 @@ class MegaKeyboardView(
                 MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(repeatBackspace)
                     activeKey = null
+                    isSwipingUpSymbol = false
                     invalidate()
                     return true
                 }
