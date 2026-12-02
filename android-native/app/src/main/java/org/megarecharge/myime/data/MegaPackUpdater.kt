@@ -8,13 +8,17 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /**
- * megaMyIME 分层增量词库与 373M 语法模型更新器（零依赖标准库）。
+ * megaMyIME 极速分层词库与语法模型下载器：
+ * - 国内高速镜像（CNB 4~5 MB/s）优先 + 自有服务器自动回退；
+ * - 支持 HTTP Range 断点续传与实时网速显示；
+ * - 基础词库（~26MB，数秒可用）与 373M 语法模型完全解耦。
  */
 class MegaPackUpdater(
     private val prefs: MegaPrefs,
@@ -27,90 +31,162 @@ class MegaPackUpdater(
         val message: String,
     )
 
-    suspend fun checkAndUpdate(
+    /** 安装/更新基础词库与每日热词（约 26MB 首次，日常热词 <5KB，装完即可打中文）。 */
+    suspend fun updateDictAndHotwords(
         onProgress: (stage: String, percent: Int) -> Unit = { _, _ -> },
     ): UpdateResult = withContext(Dispatchers.IO) {
         val userDir = engine.userDir.apply { mkdirs() }
         ensureInstallationYaml(userDir)
 
-        onProgress("正在检查服务器词库清单...", 5)
+        onProgress("检查词库版本...", 5)
         val baseUrl = prefs.packBaseUrl.trimEnd('/')
-        val manifest = JSONObject(httpGetText("$baseUrl/manifest.json"))
-        val version = manifest.optString("version", "")
-        val hotwordCount = manifest.optInt("hotword_count", 0)
-        val layers = manifest.getJSONObject("layers")
+        val manifest = runCatching { JSONObject(httpGetText("$baseUrl/manifest.json")) }.getOrNull()
+        val version = manifest?.optString("version", "").orEmpty()
+        val hotwordCount = manifest?.optInt("hotword_count", 0) ?: 0
+        val layers = manifest?.optJSONObject("layers")
+        val deltaObj = layers?.optJSONObject("delta")
+        val hotObj = layers?.optJSONObject("hotwords")
 
         var changed = false
 
-        // 1. 373M 语法模型（仅首次或 SHA256 变化时下载）
-        val modelObj = layers.optJSONObject("model")
-        if (modelObj != null) {
-            val relPath = modelObj.getString("path")
-            val expectedSha = modelObj.getString("sha256")
-            val totalBytes = modelObj.optLong("bytes", 0L)
-            val modelFile = File(userDir, File(relPath).name)
-
-            val ok = modelFile.isFile && (
-                prefs.installedModelSha256 == expectedSha || sha256(modelFile) == expectedSha
-                )
-            if (ok) {
-                prefs.installedModelSha256 = expectedSha
-            } else {
-                val part = File(userDir, "${modelFile.name}.part")
-                downloadWithProgress("$baseUrl/$relPath", part, totalBytes) { pct ->
-                    onProgress("首次下载 373M 语法模型 ($pct%)...", 10 + pct / 2)
+        // 1. 首次安装：优先从 CNB 高速镜像拉取 26MB 万象 Base（约 5 秒）
+        if (!engine.hasDictReady()) {
+            val baseZip = File(userDir, ".mega-base.zip.part")
+            val deltaUrl = deltaObj?.optString("path")?.takeIf { it.isNotBlank() }?.let { "$baseUrl/$it" }
+            val urls = buildList {
+                add(MegaPrefs.CNB_BASE_ZIP_URL)
+                if (deltaUrl != null) add(deltaUrl)
+            }
+            try {
+                downloadWithResume(urls, baseZip, 26_200_000L) { pct, speed ->
+                    val sp = if (speed.isNotEmpty()) " · $speed" else ""
+                    onProgress("下载基础词库 $pct%$sp", 10 + (pct * 55) / 100)
                 }
-                if (sha256(part) != expectedSha) {
-                    part.delete()
-                    throw IllegalStateException("语法模型 SHA256 校验失败，请重试")
-                }
-                if (!part.renameTo(modelFile)) {
-                    part.copyTo(modelFile, overwrite = true)
-                    part.delete()
-                }
-                prefs.installedModelSha256 = expectedSha
+                onProgress("解压基础词库...", 68)
+                safeExtractZip(baseZip, userDir)
+                prefs.installedBaseTag = version.ifBlank { "cnb" }
                 changed = true
+            } finally {
+                baseZip.delete()
             }
         }
 
-        // 2. 夜间词库 + 今日热词增量包（~25MB，秒级完成）
-        val deltaObj = layers.optJSONObject("delta")
-        if (deltaObj != null) {
-            val relPath = deltaObj.getString("path")
-            val expectedSha = deltaObj.getString("sha256")
-            val totalBytes = deltaObj.optLong("bytes", 0L)
-            val needDelta = prefs.installedDeltaSha256 != expectedSha || !File(userDir, "wanxiang.schema.yaml").isFile
-
-            if (needDelta) {
-                val tmpZip = File(userDir, ".mega-delta.zip.part")
+        // 2. 叠加自有服务器最新每日热词（~1.5 KB，瞬间完成）
+        if (hotObj != null) {
+            val hotPath = hotObj.optString("path", "")
+            val hotSha = hotObj.optString("sha256", "")
+            if (hotPath.isNotBlank() && (prefs.installedDeltaSha256 != hotSha || !File(userDir, "dicts/hot.dict.yaml").isFile)) {
+                val hotZip = File(userDir, ".mega-hot.zip.part")
                 try {
-                    downloadWithProgress("$baseUrl/$relPath", tmpZip, totalBytes) { pct ->
-                        onProgress("下载最新词库与热词 ($pct%)...", 62 + pct / 5)
-                    }
-                    if (sha256(tmpZip) != expectedSha) {
-                        throw IllegalStateException("词库增量包校验失败")
-                    }
-                    onProgress("正在解压词库与简体方案...", 85)
-                    safeExtractZip(tmpZip, userDir)
-                    prefs.installedDeltaSha256 = expectedSha
+                    onProgress("同步每日热词...", 74)
+                    downloadWithResume(listOf("$baseUrl/$hotPath"), hotZip, hotObj.optLong("bytes", 0L)) { _, _ -> }
+                    safeExtractZip(hotZip, userDir)
+                    injectHotDictImport(userDir)
+                    prefs.installedDeltaSha256 = hotSha
                     prefs.installedDictVersion = version
                     changed = true
+                } catch (_: Exception) {
+                    // 热词失败不影响基础词库使用
                 } finally {
-                    tmpZip.delete()
+                    hotZip.delete()
                 }
             }
         }
 
-        if (changed || !engine.isStarted) {
-            onProgress("正在编译词库与加载语法模型（首次约 30~60 秒）...", 92)
+        // 3. 写入核心配置与模糊音覆写，并等待 Rime 真正编译部署完成
+        engine.writeLocalOverrides(prefs)
+        if (changed || !engine.hasCompiledBuild() || !engine.isStarted) {
+            onProgress("正在编译词库...", 85)
             val targetSchema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
-            engine.deploy(targetSchema)
-            onProgress("部署完成，已就绪", 100)
-            UpdateResult(true, version, hotwordCount, "已更新至 $version（热词 $hotwordCount 条）")
+            val ok = engine.deploy(targetSchema, prefs)
+            onProgress(if (ok) "词库已就绪" else "词库已部署", 100)
+            UpdateResult(
+                updated = true,
+                version = version.ifBlank { "已安装" },
+                hotwordCount = hotwordCount,
+                message = if (hotwordCount > 0) "词库已就绪（热词 $hotwordCount 条）" else "词库已就绪",
+            )
         } else {
-            onProgress("词库已是最新", 100)
-            UpdateResult(false, version, hotwordCount, "当前词库已是最新（$version）")
+            onProgress("已是最新", 100)
+            UpdateResult(false, version, hotwordCount, "词库已是最新")
         }
+    }
+
+    /** 独立下载 373M LTS 语法模型（CNB 高速镜像优先 + HTTP Range 断点续传）。 */
+    suspend fun updateGramModel(
+        onProgress: (stage: String, percent: Int) -> Unit = { _, _ -> },
+    ): UpdateResult = withContext(Dispatchers.IO) {
+        val userDir = engine.userDir.apply { mkdirs() }
+        ensureInstallationYaml(userDir)
+
+        onProgress("检查语法模型...", 3)
+        val baseUrl = prefs.packBaseUrl.trimEnd('/')
+        val manifest = runCatching { JSONObject(httpGetText("$baseUrl/manifest.json")) }.getOrNull()
+        val version = manifest?.optString("version", "").orEmpty()
+        val modelObj = manifest?.optJSONObject("layers")?.optJSONObject("model")
+        val expectedSha = modelObj?.optString("sha256", "").orEmpty()
+        val expectedBytes = modelObj?.optLong("bytes", 390_786_092L) ?: 390_786_092L
+        val ownRel = modelObj?.optString("path", "model/wanxiang-lts-zh-hans.gram") ?: "model/wanxiang-lts-zh-hans.gram"
+
+        val modelFile = File(userDir, "wanxiang-lts-zh-hans.gram")
+        val alreadyOk = modelFile.isFile && modelFile.length() > 100_000_000L && (
+            expectedSha.isBlank() ||
+                prefs.installedModelSha256 == expectedSha ||
+                sha256(modelFile) == expectedSha
+            )
+        if (alreadyOk) {
+            if (expectedSha.isNotBlank()) prefs.installedModelSha256 = expectedSha
+            onProgress("语法模型已是最新", 100)
+            return@withContext UpdateResult(false, version, 0, "语法模型已是最新")
+        }
+
+        val partFile = File(userDir, "wanxiang-lts-zh-hans.gram.part")
+        val urls = listOf(
+            MegaPrefs.CNB_MODEL_URL,
+            "$baseUrl/$ownRel",
+        )
+        downloadWithResume(urls, partFile, expectedBytes) { pct, speed ->
+            val sp = if (speed.isNotEmpty()) " · $speed" else ""
+            onProgress("下载语法模型 $pct%$sp", 5 + (pct * 80) / 100)
+        }
+
+        onProgress("校验语法模型...", 88)
+        if (expectedSha.isNotBlank()) {
+            val actual = sha256(partFile)
+            if (!actual.equals(expectedSha, ignoreCase = true)) {
+                partFile.delete()
+                throw IllegalStateException("文件校验失败，请重试")
+            }
+            prefs.installedModelSha256 = expectedSha
+        }
+
+        if (modelFile.exists()) modelFile.delete()
+        if (!partFile.renameTo(modelFile)) {
+            partFile.copyTo(modelFile, overwrite = true)
+            partFile.delete()
+        }
+
+        if (engine.hasDictReady()) {
+            onProgress("加载语法模型...", 94)
+            val targetSchema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
+            engine.deploy(targetSchema, prefs)
+        }
+        onProgress("语法模型已就绪", 100)
+        UpdateResult(true, version, 0, "语法模型已就绪")
+    }
+
+    /** 将 dicts/hot 注入 wanxiang.dict.yaml 的 import_tables（若尚未注入）。 */
+    private fun injectHotDictImport(userDir: File) {
+        val dictFile = File(userDir, "wanxiang.dict.yaml")
+        if (!dictFile.isFile) return
+        val txt = dictFile.readText(Charsets.UTF_8)
+        if ("dicts/hot" in txt) return
+        val idx = txt.indexOf("import_tables:")
+        if (idx < 0) return
+        val endLine = txt.indexOf('\n', idx)
+        if (endLine < 0) return
+        val updated = txt.substring(0, endLine + 1) + "  - dicts/hot\n" + txt.substring(endLine + 1)
+        dictFile.writeText(updated, Charsets.UTF_8)
     }
 
     private fun ensureInstallationYaml(userDir: File) {
@@ -130,11 +206,27 @@ class MegaPackUpdater(
 
     private fun safeExtractZip(zipFile: File, dstDir: File) {
         val canonical = dstDir.canonicalPath + File.separator
+        // 先检测是否所有条目都在同一个顶层目录下（如 rime-wanxiang-base/）
+        val allNames = ArrayList<String>()
+        ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
+            while (true) {
+                val e = zis.nextEntry ?: break
+                val n = e.name.replace('\\', '/').trimStart('/')
+                if (n.isNotBlank()) allNames += n
+                zis.closeEntry()
+            }
+        }
+        val tops = allNames.map { it.substringBefore('/') }.toSet()
+        val stripPrefix = if (tops.size == 1 && allNames.all { '/' in it }) tops.first() + "/" else null
+
         ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
             val buf = ByteArray(65536)
             while (true) {
                 val entry = zis.nextEntry ?: break
-                val name = entry.name.replace('\\', '/').trimStart('/')
+                var name = entry.name.replace('\\', '/').trimStart('/')
+                if (stripPrefix != null && name.startsWith(stripPrefix)) {
+                    name = name.removePrefix(stripPrefix)
+                }
                 if (entry.isDirectory || name.isBlank()) {
                     zis.closeEntry()
                     continue
@@ -167,11 +259,7 @@ class MegaPackUpdater(
     }
 
     private fun httpGetText(urlStr: String): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("User-Agent", "megaMyIME/3.0")
-        }
+        val conn = openFollowRedirects(urlStr, 0L, 12_000, 15_000)
         return try {
             if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -180,31 +268,91 @@ class MegaPackUpdater(
         }
     }
 
-    private fun downloadWithProgress(urlStr: String, dest: File, expectedBytes: Long, onPercent: (Int) -> Unit) {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 60_000
-            setRequestProperty("User-Agent", "megaMyIME/3.0")
+    /** 多镜像自动回退 + HTTP Range 断点续传 + 自动重试 + 实时网速计算。 */
+    private fun downloadWithResume(
+        urls: List<String>,
+        dest: File,
+        expectedBytes: Long,
+        onProgress: (percent: Int, speedText: String) -> Unit,
+    ) {
+        var lastError: Exception? = null
+        for (url in urls) {
+            for (attempt in 1..3) {
+                try {
+                    downloadSingleAttempt(url, dest, expectedBytes, onProgress)
+                    return
+                } catch (e: Exception) {
+                    lastError = e
+                    // 若服务器返回 416（本地 part 超过远端大小），清空重下
+                    if (e.message?.contains("416") == true) {
+                        dest.delete()
+                    }
+                }
+            }
         }
+        throw lastError ?: IllegalStateException("下载失败")
+    }
+
+    private fun downloadSingleAttempt(
+        urlStr: String,
+        dest: File,
+        expectedBytes: Long,
+        onProgress: (percent: Int, speedText: String) -> Unit,
+    ) {
+        val existing = if (dest.isFile) dest.length() else 0L
+        if (expectedBytes > 0 && existing == expectedBytes) {
+            onProgress(100, "")
+            return
+        }
+        if (expectedBytes > 0 && existing > expectedBytes) {
+            dest.delete()
+        }
+        val resumeFrom = if (dest.isFile) dest.length() else 0L
+        val conn = openFollowRedirects(urlStr, resumeFrom, 15_000, 45_000)
         try {
-            if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
-            val total = if (conn.contentLengthLong > 0) conn.contentLengthLong else expectedBytes
-            var read = 0L
+            val code = conn.responseCode
+            if (code == 416) throw IllegalStateException("HTTP 416")
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+
+            val isPartial = code == HttpURLConnection.HTTP_PARTIAL && resumeFrom > 0L
+            val contentLen = conn.contentLengthLong
+            val total = when {
+                isPartial && contentLen > 0 -> resumeFrom + contentLen
+                contentLen > 0 -> contentLen
+                else -> expectedBytes
+            }
+
+            var written = if (isPartial) resumeFrom else 0L
+            var lastReportTs = System.currentTimeMillis()
+            var bytesSinceReport = 0L
             var lastPct = -1
-            val buf = ByteArray(65536)
-            BufferedInputStream(conn.inputStream).use { input ->
-                FileOutputStream(dest).use { output ->
+            val buf = ByteArray(131072) // 128KB 缓冲，提升高速网络吞吐
+
+            BufferedInputStream(conn.inputStream, 131072).use { input ->
+                RandomAccessFile(dest, "rw").use { raf ->
+                    if (isPartial) {
+                        raf.seek(resumeFrom)
+                    } else {
+                        raf.setLength(0L)
+                    }
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
-                        output.write(buf, 0, n)
-                        read += n
-                        if (total > 0) {
-                            val pct = ((read * 100) / total).toInt().coerceIn(0, 100)
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                onPercent(pct)
+                        raf.write(buf, 0, n)
+                        written += n
+                        bytesSinceReport += n
+
+                        val now = System.currentTimeMillis()
+                        val elapsed = now - lastReportTs
+                        val pct = if (total > 0) ((written * 100) / total).toInt().coerceIn(0, 100) else 0
+                        if (elapsed >= 500 || pct != lastPct) {
+                            val speed = if (elapsed >= 250) formatSpeed(bytesSinceReport * 1000L / elapsed) else ""
+                            if (elapsed >= 500) {
+                                lastReportTs = now
+                                bytesSinceReport = 0L
                             }
+                            lastPct = pct
+                            onProgress(pct, speed)
                         }
                     }
                 }
@@ -214,10 +362,48 @@ class MegaPackUpdater(
         }
     }
 
+    /** 手动处理跨协议/跨域 301/302/307/308 重定向（HttpURLConnection 默认不跨域名或协议透传 Range）。 */
+    private fun openFollowRedirects(
+        startUrl: String,
+        resumeFrom: Long,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): HttpURLConnection {
+        var current = startUrl
+        repeat(6) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                setRequestProperty("User-Agent", "megaMyIME/3.1")
+                setRequestProperty("Accept-Encoding", "identity")
+                if (resumeFrom > 0L) {
+                    setRequestProperty("Range", "bytes=$resumeFrom-")
+                }
+            }
+            val code = conn.responseCode
+            if (code in setOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) throw IllegalStateException("重定向地址为空")
+                current = URL(URL(current), loc).toString()
+            } else {
+                return conn
+            }
+        }
+        throw IllegalStateException("重定向次数过多")
+    }
+
+    private fun formatSpeed(bytesPerSec: Long): String = when {
+        bytesPerSec >= 1024 * 1024 -> String.format("%.1f MB/s", bytesPerSec / (1024.0 * 1024.0))
+        bytesPerSec >= 1024 -> "${bytesPerSec / 1024} KB/s"
+        else -> "$bytesPerSec B/s"
+    }
+
     private fun sha256(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { fis ->
-            val buf = ByteArray(65536)
+            val buf = ByteArray(131072)
             while (true) {
                 val n = fis.read(buf)
                 if (n <= 0) break

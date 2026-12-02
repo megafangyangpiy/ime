@@ -8,11 +8,15 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,20 +27,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,12 +46,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -66,7 +71,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -77,20 +81,25 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.megarecharge.myime.BuildConfig
 import org.megarecharge.myime.MegaApp
+import org.megarecharge.myime.data.FuzzyRule
 import org.megarecharge.myime.data.KeyboardLayoutMode
 import org.megarecharge.myime.data.KeyboardThemeId
 import org.megarecharge.myime.data.MegaAppUpdater
 import org.megarecharge.myime.data.MegaPackUpdater
 import org.megarecharge.myime.data.MegaSyncManager
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val WeGreen = Color(0xFF07C160)
+private val WeGreenLight = Color(0xFFE7F8EE)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MegaTheme {
+            WeStyleTheme {
                 MegaMainScreen()
             }
         }
@@ -98,21 +107,29 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MegaTheme(content: @Composable () -> Unit) {
+private fun WeStyleTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val scheme = if (dark) {
         darkColorScheme(
-            primary = Color(0xFF4F8CFF),
-            background = Color(0xFF0B0F17),
-            surface = Color(0xFF131A29),
-            surfaceVariant = Color(0xFF1C2436),
+            primary = WeGreen,
+            onPrimary = Color.White,
+            background = Color(0xFF111111),
+            surface = Color(0xFF1E1E1E),
+            surfaceVariant = Color(0xFF2A2A2A),
+            onSurface = Color(0xFFF2F2F2),
+            onSurfaceVariant = Color(0xFF8E8E93),
+            outlineVariant = Color(0xFF2C2C2E),
         )
     } else {
         lightColorScheme(
-            primary = Color(0xFF2563EB),
-            background = Color(0xFFF5F7FC),
+            primary = WeGreen,
+            onPrimary = Color.White,
+            background = Color(0xFFF5F5F5),
             surface = Color(0xFFFFFFFF),
-            surfaceVariant = Color(0xFFEFF3FA),
+            surfaceVariant = Color(0xFFF0F0F0),
+            onSurface = Color(0xFF191919),
+            onSurfaceVariant = Color(0xFF888888),
+            outlineVariant = Color(0xFFEBEBEB),
         )
     }
     MaterialTheme(colorScheme = scheme, content = content)
@@ -120,9 +137,8 @@ private fun MegaTheme(content: @Composable () -> Unit) {
 
 private enum class MainTab(val title: String, val icon: ImageVector) {
     HOME("首页", Icons.Rounded.Home),
-    KEYBOARD("手感", Icons.Rounded.Keyboard),
-    HABIT("习惯", Icons.Rounded.AutoAwesome),
-    SYNC("互通", Icons.Rounded.Sync),
+    KEYBOARD("键盘", Icons.Rounded.Keyboard),
+    MORE("更多", Icons.Rounded.Tune),
 }
 
 @Composable
@@ -131,15 +147,54 @@ private fun MegaMainScreen() {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                    ) {
+                        Text(
+                            text = if (activeTab == MainTab.HOME) "megaMyIME" else activeTab.title,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                }
+            }
+        },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                MainTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.title) },
-                        label = { Text(tab.title, fontWeight = if (activeTab == tab) FontWeight.SemiBold else FontWeight.Normal) },
-                    )
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                ) {
+                    MainTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab },
+                            icon = { Icon(tab.icon, contentDescription = tab.title) },
+                            label = { Text(tab.title, fontSize = 12.sp) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = WeGreen,
+                                selectedTextColor = WeGreen,
+                                indicatorColor = WeGreen.copy(alpha = 0.12f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
+                    }
                 }
             }
         },
@@ -152,8 +207,7 @@ private fun MegaMainScreen() {
             when (activeTab) {
                 MainTab.HOME -> HomeTab()
                 MainTab.KEYBOARD -> KeyboardTab()
-                MainTab.HABIT -> HabitTab()
-                MainTab.SYNC -> SyncTab()
+                MainTab.MORE -> MoreTab()
             }
         }
     }
@@ -168,13 +222,21 @@ private fun HomeTab() {
 
     var imeEnabled by remember { mutableStateOf(isImeEnabled(ctx)) }
     var dictReady by remember { mutableStateOf(app.rimeEngine.hasDictReady()) }
-    var dictVersion by remember { mutableStateOf(prefs.installedDictVersion) }
-    var dictStatus by remember { mutableStateOf(if (dictReady) "词库已就绪（简体中文 + 373M 模型）" else "首次使用请先下载词库与语法模型") }
+    var modelReady by remember { mutableStateOf(app.rimeEngine.hasGramModelReady()) }
+    var hasModelPart by remember {
+        mutableStateOf(File(app.rimeEngine.userDir, "wanxiang-lts-zh-hans.gram.part").let { it.isFile && it.length() > 0 })
+    }
+
+    var dictStatus by remember { mutableStateOf(if (dictReady) "已就绪" else "未安装") }
     var dictProgress by remember { mutableIntStateOf(0) }
     var dictBusy by remember { mutableStateOf(false) }
 
+    var modelStatus by remember { mutableStateOf(if (modelReady) "已就绪" else if (hasModelPart) "可断点续传" else "未安装") }
+    var modelProgress by remember { mutableIntStateOf(0) }
+    var modelBusy by remember { mutableStateOf(false) }
+
     var appCheck by remember { mutableStateOf<MegaAppUpdater.CheckResult?>(null) }
-    var appStatus by remember { mutableStateOf("当前版本 v${BuildConfig.VERSION_NAME}") }
+    var appStatus by remember { mutableStateOf("v${BuildConfig.VERSION_NAME}") }
     var appProgress by remember { mutableIntStateOf(0) }
     var appBusy by remember { mutableStateOf(false) }
 
@@ -183,67 +245,31 @@ private fun HomeTab() {
     LaunchedEffect(Unit) {
         imeEnabled = isImeEnabled(ctx)
         dictReady = app.rimeEngine.hasDictReady()
+        modelReady = app.rimeEngine.hasGramModelReady()
         runCatching {
             val res = MegaAppUpdater(prefs).checkUpdate()
             appCheck = res
-            appStatus = res.message
+            appStatus = if (res.hasUpdate) "发现新版本 v${res.remoteVersionName}" else "已是最新"
         }
     }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 品牌渐变头卡
+        // 1. 启用与体验
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF4F46E5))))
-                    .padding(20.dp),
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(42.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("M", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text("megaMyIME", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                "v${BuildConfig.VERSION_NAME} · 离线简体 · 越用越懂你",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 13.sp,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill(if (imeEnabled) "输入法已启用" else "待启用输入法")
-                        StatusPill(if (dictReady) "词库 ${dictVersion.ifBlank { "已就绪" }}" else "待下载词库")
-                    }
-                }
-            }
-        }
-
-        // 1. 启用与快速切换卡片
-        item {
-            SectionCard("1. 启用与切换输入法") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            GroupCard {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                ) {
                     OutlinedButton(
-                        onClick = {
-                            ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                        },
+                        onClick = { ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text(if (imeEnabled) "系统设置" else "去启用输入法")
+                        Text(if (imeEnabled) "输入法设置" else "启用输入法")
                     }
                     Button(
                         onClick = {
@@ -251,120 +277,200 @@ private fun HomeTab() {
                             imm.showInputMethodPicker()
                             imeEnabled = isImeEnabled(ctx)
                         },
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("切换为 megaMyIME")
+                        Text("切换输入法")
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                GroupDivider()
                 OutlinedTextField(
                     value = testInput,
                     onValueChange = { testInput = it },
-                    label = { Text("在这里直接试打测试（如 weihuquanli）") },
+                    placeholder = { Text("点击试打", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
         }
 
-        // 2. 词库与热词更新卡片
+        // 2. 词库与语法模型（独立两行，高速镜像 + 断点续传）
         item {
-            SectionCard("2. 词库与每日热词") {
-                Text(dictStatus, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (dictBusy || dictProgress in 1..99) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { dictProgress / 100f },
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    enabled = !dictBusy,
-                    onClick = {
-                        dictBusy = true
-                        scope.launch {
-                            try {
-                                val res = MegaPackUpdater(prefs, app.rimeEngine).checkAndUpdate { stage, pct ->
-                                    dictStatus = stage
-                                    dictProgress = pct
-                                }
-                                dictReady = app.rimeEngine.hasDictReady()
-                                dictVersion = res.version
-                                dictStatus = res.message
-                                Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show()
-                            } catch (e: Exception) {
-                                dictStatus = "更新失败：${e.message}"
-                            } finally {
-                                dictBusy = false
-                            }
+            GroupHeader("词库与模型")
+            GroupCard {
+                // 基础词库与热词
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        StatusDot(dictReady)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("基础词库与热词", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(dictStatus, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(if (dictReady) "一键更新最新热词与词库" else "首次下载简体词库与 373M 模型")
+                        Button(
+                            enabled = !dictBusy && !modelBusy,
+                            onClick = {
+                                dictBusy = true
+                                scope.launch {
+                                    try {
+                                        val res = MegaPackUpdater(prefs, app.rimeEngine).updateDictAndHotwords { stage, pct ->
+                                            dictStatus = stage
+                                            dictProgress = pct
+                                        }
+                                        dictReady = app.rimeEngine.hasDictReady()
+                                        dictStatus = res.message
+                                        Toast.makeText(ctx, res.message, Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        dictStatus = "失败：${e.message}"
+                                    } finally {
+                                        dictBusy = false
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Text(if (dictReady) "更新" else "下载", fontSize = 13.5.sp)
+                        }
+                    }
+                    if (dictBusy || dictProgress in 1..99) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { dictProgress / 100f },
+                            color = WeGreen,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                        )
+                    }
+                }
+
+                GroupDivider()
+
+                // 373M 长句语法模型
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        StatusDot(modelReady)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("长句语法模型 (373MB)", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(modelStatus, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        OutlinedButton(
+                            enabled = !modelBusy && !dictBusy,
+                            onClick = {
+                                modelBusy = true
+                                scope.launch {
+                                    try {
+                                        val res = MegaPackUpdater(prefs, app.rimeEngine).updateGramModel { stage, pct ->
+                                            modelStatus = stage
+                                            modelProgress = pct
+                                        }
+                                        modelReady = app.rimeEngine.hasGramModelReady()
+                                        hasModelPart = false
+                                        modelStatus = res.message
+                                        Toast.makeText(ctx, res.message, Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        hasModelPart = File(app.rimeEngine.userDir, "wanxiang-lts-zh-hans.gram.part")
+                                            .let { it.isFile && it.length() > 0 }
+                                        modelStatus = "中断：${e.message}"
+                                    } finally {
+                                        modelBusy = false
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                when {
+                                    modelReady -> "检查"
+                                    hasModelPart -> "继续"
+                                    else -> "下载"
+                                },
+                                fontSize = 13.5.sp,
+                            )
+                        }
+                    }
+                    if (modelBusy || modelProgress in 1..99) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { modelProgress / 100f },
+                            color = WeGreen,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                        )
+                    }
                 }
             }
         }
 
-        // 3. App 内检查软件更新与一键覆盖安装
+        // 3. 软件更新
         item {
-            SectionCard("3. 软件版本与自动升级") {
-                Text(appStatus, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (appBusy || appProgress in 1..99) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { appProgress / 100f },
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                val check = appCheck
-                val hasNew = check?.hasUpdate == true
-                Button(
-                    enabled = !appBusy,
-                    colors = if (hasNew) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                    onClick = {
-                        appBusy = true
-                        scope.launch {
-                            val updater = MegaAppUpdater(prefs)
-                            try {
-                                if (hasNew && check != null) {
-                                    appStatus = "正在下载新版安装包..."
-                                    val file = updater.downloadApk(ctx, check) { pct ->
-                                        appProgress = pct
-                                        appStatus = "正在下载 v${check.remoteVersionName} ($pct%)..."
-                                    }
-                                    val started = updater.launchInstall(ctx, file)
-                                    appStatus = if (started) "校验通过，已拉起系统安装器" else "请允许安装未知应用后返回再点一次"
-                                } else {
-                                    appStatus = "正在检查服务器版本..."
-                                    val res = updater.checkUpdate()
-                                    appCheck = res
-                                    appStatus = res.message
-                                }
-                            } catch (e: Exception) {
-                                appStatus = "更新失败：${e.message}"
-                            } finally {
-                                appBusy = false
-                            }
+            GroupHeader("版本")
+            GroupCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("检查更新", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(appStatus, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(if (hasNew && check != null) "立即下载并安装 v${check.remoteVersionName}" else "检查软件新版本")
+                        val check = appCheck
+                        val hasNew = check?.hasUpdate == true
+                        Button(
+                            enabled = !appBusy,
+                            colors = if (hasNew) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            onClick = {
+                                appBusy = true
+                                scope.launch {
+                                    val updater = MegaAppUpdater(prefs)
+                                    try {
+                                        if (hasNew && check != null) {
+                                            val file = updater.downloadApk(ctx, check) { pct ->
+                                                appProgress = pct
+                                                appStatus = "下载中 $pct%"
+                                            }
+                                            val ok = updater.launchInstall(ctx, file)
+                                            appStatus = if (ok) "正在安装" else "请允许安装未知应用"
+                                        } else {
+                                            appStatus = "检查中..."
+                                            val res = updater.checkUpdate()
+                                            appCheck = res
+                                            appStatus = if (res.hasUpdate) "发现 v${res.remoteVersionName}" else "已是最新"
+                                        }
+                                    } catch (e: Exception) {
+                                        appStatus = "失败：${e.message}"
+                                    } finally {
+                                        appBusy = false
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(if (hasNew) "升级" else "检查", fontSize = 13.5.sp)
+                        }
+                    }
+                    if (appBusy || appProgress in 1..99) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { appProgress / 100f },
+                            color = WeGreen,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KeyboardTab() {
-    val prefs = MegaApp.instance.prefs
+    val ctx = LocalContext.current
+    val app = MegaApp.instance
+    val prefs = app.prefs
+    val scope = rememberCoroutineScope()
+
     var layout by remember { mutableStateOf(prefs.layoutMode) }
     var theme by remember { mutableStateOf(prefs.themeId) }
     var heightPct by remember { mutableFloatStateOf(prefs.keyboardHeightPercent.toFloat()) }
@@ -373,203 +479,196 @@ private fun KeyboardTab() {
     var spaceCursor by remember { mutableStateOf(prefs.swipeSpaceCursor) }
     var backSwipe by remember { mutableStateOf(prefs.swipeBackspaceDelete) }
 
+    var fuzzyOn by remember { mutableStateOf(prefs.fuzzyPinyinEnabled) }
+    var fuzzySet by remember { mutableStateOf(prefs.fuzzyRules) }
+    var fuzzyDirty by remember { mutableStateOf(false) }
+    var fuzzyApplying by remember { mutableStateOf(false) }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // 1. 键盘布局（微信输入法式可视化卡片选择）
         item {
-            SectionCard("默认键盘布局（键盘工具栏也可一键秒切）") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    KeyboardLayoutMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = layout == mode,
-                            onClick = {
-                                layout = mode
-                                prefs.layoutMode = mode
-                            },
-                            label = { Text(mode.label) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            SectionCard("外观主题配色") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    KeyboardThemeId.entries.forEach { t ->
-                        FilterChip(
-                            selected = theme == t,
-                            onClick = {
-                                theme = t
-                                prefs.themeId = t
-                            },
-                            label = { Text(t.label, fontSize = 12.sp) },
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            SectionCard("键盘高度与震动反馈") {
-                Text("键盘高度：${heightPct.toInt()}%", fontWeight = FontWeight.Medium)
-                Slider(
-                    value = heightPct,
-                    onValueChange = {
-                        heightPct = it
-                        prefs.keyboardHeightPercent = it.toInt()
+            GroupHeader("键盘布局")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                LayoutPreviewCard(
+                    title = "26键",
+                    selected = layout == KeyboardLayoutMode.QWERTY_26,
+                    isT9 = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        layout = KeyboardLayoutMode.QWERTY_26
+                        prefs.layoutMode = KeyboardLayoutMode.QWERTY_26
                     },
-                    valueRange = 85f..125f,
                 )
-                Spacer(Modifier.height(6.dp))
-                Text("按键震动强度", fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "关", 8 to "轻脆", 16 to "适中", 28 to "强劲").forEach { (ms, label) ->
-                        FilterChip(
-                            selected = vibMs == ms,
+                LayoutPreviewCard(
+                    title = "九键",
+                    selected = layout == KeyboardLayoutMode.T9_9,
+                    isT9 = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        layout = KeyboardLayoutMode.T9_9
+                        prefs.layoutMode = KeyboardLayoutMode.T9_9
+                    },
+                )
+            }
+        }
+
+        // 2. 模糊拼音
+        item {
+            GroupHeader("模糊拼音")
+            GroupCard {
+                SwitchRow("模糊拼音", fuzzyOn) {
+                    fuzzyOn = it
+                    prefs.fuzzyPinyinEnabled = it
+                    fuzzyDirty = true
+                }
+                if (fuzzyOn) {
+                    GroupDivider()
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        FuzzyRule.entries.forEach { rule ->
+                            val selected = rule.id in fuzzySet
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val next = if (selected) fuzzySet - rule.id else fuzzySet + rule.id
+                                    fuzzySet = next
+                                    prefs.fuzzyRules = next
+                                    fuzzyDirty = true
+                                },
+                                label = { Text(rule.label, fontSize = 13.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WeGreenLight,
+                                    selectedLabelColor = WeGreen,
+                                ),
+                            )
+                        }
+                    }
+                }
+                if (fuzzyDirty) {
+                    GroupDivider()
+                    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Button(
+                            enabled = !fuzzyApplying,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                vibMs = ms
-                                prefs.vibrationMs = ms
+                                fuzzyApplying = true
+                                scope.launch {
+                                    runCatching {
+                                        val schema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
+                                        app.rimeEngine.deploy(schema, prefs)
+                                    }
+                                    fuzzyDirty = false
+                                    fuzzyApplying = false
+                                    Toast.makeText(ctx, "模糊拼音已生效", Toast.LENGTH_SHORT).show()
+                                }
                             },
-                            label = { Text(label) },
-                        )
+                        ) {
+                            Text(if (fuzzyApplying) "应用中..." else "应用设置")
+                        }
                     }
                 }
             }
         }
 
+        // 3. 外观与手感
         item {
-            SectionCard("手势与反馈") {
-                SettingSwitch("按键放大悬浮预览", "按字母时上方显示放大气泡", popup) {
-                    popup = it; prefs.keyPopupPreview = it
+            GroupHeader("外观与手感")
+            GroupCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("主题", fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        KeyboardThemeId.entries.forEach { t ->
+                            FilterChip(
+                                selected = theme == t,
+                                onClick = {
+                                    theme = t
+                                    prefs.themeId = t
+                                },
+                                label = { Text(t.label, fontSize = 12.5.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WeGreenLight,
+                                    selectedLabelColor = WeGreen,
+                                ),
+                            )
+                        }
+                    }
                 }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                SettingSwitch("空格左右滑动移光标", "在空格键上左右拖动精细定位光标", spaceCursor) {
-                    spaceCursor = it; prefs.swipeSpaceCursor = it
+                GroupDivider()
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("键盘高度", fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.weight(1f))
+                        Text("${heightPct.toInt()}%", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Slider(
+                        value = heightPct,
+                        onValueChange = {
+                            heightPct = it
+                            prefs.keyboardHeightPercent = it.toInt()
+                        },
+                        valueRange = 85f..125f,
+                        colors = SliderDefaults.colors(thumbColor = WeGreen, activeTrackColor = WeGreen),
+                    )
                 }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                SettingSwitch("退格左滑整词删除", "退格键向左一划直接删词或清空编码", backSwipe) {
-                    backSwipe = it; prefs.swipeBackspaceDelete = it
+                GroupDivider()
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("按键震动", fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0 to "关", 8 to "轻", 16 to "中", 28 to "强").forEach { (ms, label) ->
+                            FilterChip(
+                                selected = vibMs == ms,
+                                onClick = {
+                                    vibMs = ms
+                                    prefs.vibrationMs = ms
+                                },
+                                label = { Text(label, fontSize = 13.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WeGreenLight,
+                                    selectedLabelColor = WeGreen,
+                                ),
+                            )
+                        }
+                    }
                 }
+            }
+        }
+
+        // 4. 手势开关（无废话）
+        item {
+            GroupHeader("按键与手势")
+            GroupCard {
+                SwitchRow("按键气泡预览", popup) { popup = it; prefs.keyPopupPreview = it }
+                GroupDivider()
+                SwitchRow("空格滑动移光标", spaceCursor) { spaceCursor = it; prefs.swipeSpaceCursor = it }
+                GroupDivider()
+                SwitchRow("退格左滑删词", backSwipe) { backSwipe = it; prefs.swipeBackspaceDelete = it }
             }
         }
     }
 }
 
 @Composable
-private fun HabitTab() {
+private fun MoreTab() {
     val ctx = LocalContext.current
     val app = MegaApp.instance
     val prefs = app.prefs
     val habit = app.habitEngine
+    val scope = rememberCoroutineScope()
 
     var learnOn by remember { mutableStateOf(prefs.habitLearningEnabled) }
     var ctxOn by remember { mutableStateOf(prefs.contextRerankEnabled) }
     var touchOn by remember { mutableStateOf(prefs.adaptiveTouchEnabled) }
     var stats by remember { mutableStateOf(habit.getStats()) }
-    var topPhrases by remember { mutableStateOf(habit.getTopLearnedPhrases(25)) }
-
-    fun refresh() {
-        stats = habit.getStats()
-        topPhrases = habit.getTopLearnedPhrases(25)
-    }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            SectionCard("本地习惯大脑状态（100% 存手机本地）") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile("个人习惯词", stats.phraseCount.toString(), Modifier.weight(1f))
-                    StatTile("上下文搭配", stats.contextCount.toString(), Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatTile("专属简拼", stats.abbrevCount.toString(), Modifier.weight(1f))
-                    StatTile("触控校准采样", stats.touchSamples.toString(), Modifier.weight(1f))
-                }
-            }
-        }
-
-        item {
-            SectionCard("越磨合越准 · 核心能力开关") {
-                SettingSwitch("个人打字习惯学习", "记录高频词、专属缩写与退格纠错（密码框自动停学）", learnOn) {
-                    learnOn = it; prefs.habitLearningEnabled = it
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                SettingSwitch("跨词上下文智能纠歧", "读取光标前文（如「保证合法」+「quanli」优先出「权利」）", ctxOn) {
-                    ctxOn = it; prefs.contextRerankEnabled = it
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                SettingSwitch("拇指触控热区自适应校准", "随打字微调 26 键隐形命中中心，越打越少按偏", touchOn) {
-                    touchOn = it; prefs.adaptiveTouchEnabled = it
-                }
-            }
-        }
-
-        item {
-            SectionCard("已学到的高频习惯词（可置顶或遗忘）") {
-                if (topPhrases.isEmpty()) {
-                    Text(
-                        "刚开始使用，多打几句后你常用的词组、简拼和上下文搭配就会出现在这里。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    topPhrases.forEach { item ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    (if (item.pinned) "📌 " else "") + item.word,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    "${item.code} · 使用 ${item.freq} 次",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = {
-                                habit.pinWord(item.code, item.word)
-                                refresh()
-                            }) {
-                                Icon(Icons.Rounded.PushPin, contentDescription = "置顶", tint = MaterialTheme.colorScheme.primary)
-                            }
-                            IconButton(onClick = {
-                                habit.forgetWord(item.word)
-                                refresh()
-                            }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "遗忘")
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    TextButton(onClick = {
-                        habit.clearAllHabits()
-                        refresh()
-                        Toast.makeText(ctx, "已清空本地习惯库", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Text("清空全部已学习习惯", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SyncTab() {
-    val ctx = LocalContext.current
-    val app = MegaApp.instance
-    val prefs = app.prefs
-    val scope = rememberCoroutineScope()
+    var topPhrases by remember { mutableStateOf(habit.getTopLearnedPhrases(20)) }
 
     var syncOn by remember { mutableStateOf(prefs.syncEnabled) }
     var token by remember { mutableStateOf(prefs.syncToken) }
@@ -579,103 +678,186 @@ private fun SyncTab() {
     var syncMsg by remember {
         mutableStateOf(
             if (prefs.lastSyncTimeMs > 0L) {
-                "上次同步：" + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(prefs.lastSyncTimeMs))
+                "上次同步 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(prefs.lastSyncTimeMs))
             } else {
-                "仅同步个人词频与习惯快照，绝不上传按键日志"
+                "未同步"
             },
         )
     }
-    var busy by remember { mutableStateOf(false) }
+    var syncBusy by remember { mutableStateOf(false) }
+    var showServerCfg by remember { mutableStateOf(false) }
+
+    fun refreshHabit() {
+        stats = habit.getStats()
+        topPhrases = habit.getTopLearnedPhrases(20)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // 1. 智能输入
         item {
-            SectionCard("电脑 ↔ 手机私有互通") {
-                SettingSwitch("开启双端词库与习惯互通", "关闭后本应用完全零联网请求", syncOn) {
-                    syncOn = it
-                    prefs.syncEnabled = it
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(syncMsg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        busy = true
-                        syncMsg = "正在合并双端词库与习惯快照..."
-                        scope.launch {
-                            try {
-                                val res = MegaSyncManager(prefs, app.rimeEngine, app.habitEngine).syncNow(force = true)
-                                syncMsg = res.message
-                                Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show()
-                            } catch (e: Exception) {
-                                syncMsg = "同步失败：${e.message}"
-                            } finally {
-                                busy = false
+            GroupHeader("智能输入")
+            GroupCard {
+                SwitchRow("个人词频学习", learnOn) { learnOn = it; prefs.habitLearningEnabled = it }
+                GroupDivider()
+                SwitchRow("上下文纠歧", ctxOn) { ctxOn = it; prefs.contextRerankEnabled = it }
+                GroupDivider()
+                SwitchRow("触控热区校准", touchOn) { touchOn = it; prefs.adaptiveTouchEnabled = it }
+            }
+        }
+
+        // 2. 个人词库
+        item {
+            GroupHeader("个人词库 (${stats.phraseCount})")
+            GroupCard {
+                if (topPhrases.isEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    ) {
+                        Text("暂无记录", fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    topPhrases.forEachIndexed { idx, item ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    (if (item.pinned) "📌 " else "") + item.word,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    "${item.code} · ${item.freq}次",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { habit.pinWord(item.code, item.word); refreshHabit() }) {
+                                Icon(Icons.Rounded.PushPin, contentDescription = "置顶", tint = WeGreen)
+                            }
+                            IconButton(onClick = { habit.forgetWord(item.word); refreshHabit() }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除")
                             }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("立即同步个人词库与习惯")
+                        if (idx < topPhrases.lastIndex) GroupDivider()
+                    }
+                    GroupDivider()
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = {
+                            habit.clearAllHabits()
+                            refreshHabit()
+                            Toast.makeText(ctx, "已清空", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text("清空个人词库", color = MaterialTheme.colorScheme.error, fontSize = 13.5.sp)
+                        }
+                    }
                 }
             }
         }
 
+        // 3. 双端同步
         item {
-            SectionCard("私有服务器配置") {
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = { token = it },
-                    label = { Text("双端同步 Token") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = packUrl,
-                    onValueChange = { packUrl = it },
-                    label = { Text("词库与更新服务器地址") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = syncUrl,
-                    onValueChange = { syncUrl = it },
-                    label = { Text("双端同步 API 地址") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = deviceId,
-                    onValueChange = { deviceId = it },
-                    label = { Text("本机设备 ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {
-                        prefs.syncToken = token
-                        prefs.packBaseUrl = packUrl
-                        prefs.syncBaseUrl = syncUrl
-                        prefs.deviceId = deviceId
-                        Toast.makeText(ctx, "服务器配置已保存", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+            GroupHeader("双端同步")
+            GroupCard {
+                SwitchRow("开启同步", syncOn) { syncOn = it; prefs.syncEnabled = it }
+                GroupDivider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                 ) {
-                    Text("保存服务器配置")
+                    Text(syncMsg, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Button(
+                        enabled = !syncBusy,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        onClick = {
+                            syncBusy = true
+                            syncMsg = "同步中..."
+                            scope.launch {
+                                try {
+                                    val res = MegaSyncManager(prefs, app.rimeEngine, app.habitEngine).syncNow(force = true)
+                                    syncMsg = res.message
+                                    Toast.makeText(ctx, res.message, Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) {
+                                    syncMsg = "失败：${e.message}"
+                                } finally {
+                                    syncBusy = false
+                                }
+                            }
+                        },
+                    ) {
+                        Text("立即同步", fontSize = 13.5.sp)
+                    }
+                }
+                GroupDivider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showServerCfg = !showServerCfg }
+                        .padding(16.dp),
+                ) {
+                    Text("服务器配置", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(if (showServerCfg) "收起" else "展开", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (showServerCfg) {
+                    GroupDivider()
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = token,
+                            onValueChange = { token = it },
+                            label = { Text("Token") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = packUrl,
+                            onValueChange = { packUrl = it },
+                            label = { Text("词库地址") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = syncUrl,
+                            onValueChange = { syncUrl = it },
+                            label = { Text("同步地址") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = deviceId,
+                            onValueChange = { deviceId = it },
+                            label = { Text("设备 ID") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedButton(
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                prefs.syncToken = token
+                                prefs.packBaseUrl = packUrl
+                                prefs.syncBaseUrl = syncUrl
+                                prefs.deviceId = deviceId
+                                Toast.makeText(ctx, "已保存", Toast.LENGTH_SHORT).show()
+                            },
+                        ) {
+                            Text("保存")
+                        }
+                    }
                 }
             }
         }
@@ -683,57 +865,128 @@ private fun SyncTab() {
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+private fun LayoutPreviewCard(
+    title: String,
+    selected: Boolean,
+    isT9: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (selected) 1.8.dp else 0.6.dp, if (selected) WeGreen else MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(12.dp),
+        ) {
+            // 迷你键盘示意图
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(6.dp),
+            ) {
+                if (isT9) {
+                    repeat(3) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(MaterialTheme.colorScheme.surface),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    listOf(10, 9, 7).forEach { cols ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                            repeat(cols) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(MaterialTheme.colorScheme.surface),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = title,
+                fontSize = 14.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) WeGreen else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupHeader(title: String) {
+    Text(
+        text = title,
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 6.dp, bottom = 6.dp, top = 2.dp),
+    )
+}
+
+@Composable
+private fun GroupCard(content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
+        Column(modifier = Modifier.fillMaxWidth()) {
             content()
         }
     }
 }
 
 @Composable
-private fun StatusPill(text: String) {
-    Surface(color = Color.White.copy(alpha = 0.18f), shape = RoundedCornerShape(99.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        }
-    }
+private fun GroupDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant,
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
 }
 
 @Composable
-private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier,
+private fun StatusDot(ok: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(9.dp)
+            .clip(CircleShape)
+            .background(if (ok) WeGreen else Color(0xFFD1D5DB)),
+    )
+}
+
+@Composable
+private fun SwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, fontWeight = FontWeight.Medium, fontSize = 14.5.sp)
-            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(title, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = WeGreen),
+        )
     }
 }
 

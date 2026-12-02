@@ -7,6 +7,8 @@ patch:
   switches/@7/reset: 2   # full_pinyin: 无声调显示
   switches/@8/reset: 0   # s2s: 强制默认简体中文
   switches/@9/reset: 0   # comment_off: 候选栏清爽
+  switches/@10/reset: 0  # super_tips: 关闭编码区表情提示噪音
+  switches/@11/reset: 1  # abbrev: 开启简码缩写
 
   # 2. 开启跨次上屏纠歧 + 连续上屏自动记词 + 纠错
   grammar/collocation_max_length: 8

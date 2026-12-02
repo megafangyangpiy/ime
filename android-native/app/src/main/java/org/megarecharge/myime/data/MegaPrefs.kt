@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 
 enum class KeyboardLayoutMode(val id: String, val label: String) {
-    QWERTY_26("26", "26 键全拼"),
-    T9_9("9", "九宫格 T9"),
+    QWERTY_26("26", "26键"),
+    T9_9("9", "九键"),
     ;
 
     companion object {
@@ -15,9 +15,9 @@ enum class KeyboardLayoutMode(val id: String, val label: String) {
 
 enum class KeyboardThemeId(val id: String, val label: String) {
     AUTO("auto", "跟随系统"),
-    LIGHT("light", "极简浅白"),
-    DARK("dark", "纯黑护眼"),
-    MIST("mist", "雾蓝质感"),
+    LIGHT("light", "浅色"),
+    DARK("dark", "深色"),
+    MIST("mist", "雾蓝"),
     ;
 
     companion object {
@@ -25,9 +25,24 @@ enum class KeyboardThemeId(val id: String, val label: String) {
     }
 }
 
-/**
- * megaMyIME 统一本地配置中心（清晰、极简，只保留真正日用的选项）。
- */
+enum class FuzzyRule(val id: String, val label: String) {
+    Z_ZH("z_zh", "z / zh"),
+    C_CH("c_ch", "c / ch"),
+    S_SH("s_sh", "s / sh"),
+    IN_ING("in_ing", "in / ing"),
+    EN_ENG("en_eng", "en / eng"),
+    AN_ANG("an_ang", "an / ang"),
+    N_L("n_l", "n / l"),
+    F_H("f_h", "f / h"),
+    R_L("r_l", "r / l"),
+    K_G("k_g", "k / g"),
+    ;
+
+    companion object {
+        val DEFAULT_SET: Set<String> = setOf(Z_ZH.id, C_CH.id, S_SH.id, IN_ING.id, EN_ENG.id, AN_ANG.id)
+    }
+}
+
 class MegaPrefs(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("megamyime_prefs_v3", Context.MODE_PRIVATE)
@@ -46,7 +61,7 @@ class MegaPrefs(context: Context) {
         get() = prefs.getInt("keyboard_height_pct", 100).coerceIn(85, 125)
         set(v) = prefs.edit().putInt("keyboard_height_pct", v.coerceIn(85, 125)).apply()
 
-    /** 按键震动时长（ms）：0=关闭, 8=轻脆, 16=适中, 28=强劲 */
+    /** 按键震动时长（ms）：0=关, 8=轻, 16=中, 28=强 */
     var vibrationMs: Int
         get() = prefs.getInt("vibration_ms", 10).coerceIn(0, 40)
         set(v) = prefs.edit().putInt("vibration_ms", v.coerceIn(0, 40)).apply()
@@ -63,7 +78,16 @@ class MegaPrefs(context: Context) {
         get() = prefs.getBoolean("swipe_backspace_delete", true)
         set(v) = prefs.edit().putBoolean("swipe_backspace_delete", v).apply()
 
-    // --- 智能与习惯大脑 ---
+    // --- 模糊拼音 ---
+    var fuzzyPinyinEnabled: Boolean
+        get() = prefs.getBoolean("fuzzy_pinyin_enabled", true)
+        set(v) = prefs.edit().putBoolean("fuzzy_pinyin_enabled", v).apply()
+
+    var fuzzyRules: Set<String>
+        get() = prefs.getStringSet("fuzzy_rules", FuzzyRule.DEFAULT_SET) ?: FuzzyRule.DEFAULT_SET
+        set(v) = prefs.edit().putStringSet("fuzzy_rules", v.toSet()).apply()
+
+    // --- 习惯与智能 ---
     var habitLearningEnabled: Boolean
         get() = prefs.getBoolean("habit_learning_enabled", true)
         set(v) = prefs.edit().putBoolean("habit_learning_enabled", v).apply()
@@ -75,10 +99,6 @@ class MegaPrefs(context: Context) {
     var contextRerankEnabled: Boolean
         get() = prefs.getBoolean("context_rerank_enabled", true)
         set(v) = prefs.edit().putBoolean("context_rerank_enabled", v).apply()
-
-    var fuzzyPinyinEnabled: Boolean
-        get() = prefs.getBoolean("fuzzy_pinyin_enabled", false)
-        set(v) = prefs.edit().putBoolean("fuzzy_pinyin_enabled", v).apply()
 
     // --- 私有服务器与双端互通 ---
     var packBaseUrl: String
@@ -109,6 +129,10 @@ class MegaPrefs(context: Context) {
         get() = prefs.getString("installed_delta_sha256", "") ?: ""
         set(v) = prefs.edit().putString("installed_delta_sha256", v).apply()
 
+    var installedBaseTag: String
+        get() = prefs.getString("installed_base_tag", "") ?: ""
+        set(v) = prefs.edit().putString("installed_base_tag", v).apply()
+
     var installedDictVersion: String
         get() = prefs.getString("installed_dict_version", "") ?: ""
         set(v) = prefs.edit().putString("installed_dict_version", v).apply()
@@ -120,5 +144,9 @@ class MegaPrefs(context: Context) {
     companion object {
         const val DEFAULT_PACK_URL = "https://study.megarecharge.org/rime"
         const val DEFAULT_SYNC_URL = "https://study.megarecharge.org/rime-sync"
+        const val CNB_MODEL_URL =
+            "https://cnb.cool/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.gram"
+        const val CNB_BASE_ZIP_URL =
+            "https://cnb.cool/amzxyz/rime-wanxiang/-/releases/latest/download/rime-wanxiang-base.zip"
     }
 }

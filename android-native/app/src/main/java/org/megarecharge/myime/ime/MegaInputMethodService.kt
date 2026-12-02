@@ -20,12 +20,13 @@ import org.megarecharge.myime.engine.MegaRimeEngine
 import org.megarecharge.myime.ui.MainActivity
 
 /**
- * megaMyIME 纯净原生 Android 输入法服务。
+ * megaMyIME 原生 Android 输入法服务。
  *
- * 核心交互与习惯联动：
- * 1. 每次按键/选词主动读取 InputConnection.getTextBeforeCursor(10, 0)，驱动 L2 跨词上下文重排；
- * 2. 自动识别密码输入框并冻结所有习惯学习；
- * 3. 连续上屏 8 秒内自动学习组合短语；退格修正后自动学习手滑误拼对；干净上屏后自动校准手指触控热区偏移。
+ * 保障：
+ * - 26 键与九宫格（T9）无缝切换；九键切英文自动切为 26 键英文键盘，切中文回到九键；
+ * - 每次按键/选词读取光标前文（getTextBeforeCursor），驱动跨词上下文重排；
+ * - 密码框自动停学并直通英文；
+ * - 引擎未就绪或部署中不吞键。
  */
 class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardActionListener {
 
@@ -41,28 +42,22 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     private var isEnglishMode = false
     private var currentRawInput = ""
     private var currentT9Digits = ""
+    private var t9LockedPrefix = ""
     private var latestRankedCandidates: List<CandidateReranker.RankedCandidate> = emptyList()
     private var hadBackspaceInTurn = false
     private var abandonedWrongCode: String? = null
     private val pendingTouchSamples = mutableListOf<Triple<Char, Float, Float>>()
 
-    // 连续上屏短语记忆窗口
     private var lastCommittedWord: String? = null
     private var lastCommittedCode: String? = null
     private var lastCommitTsMs: Long = 0L
 
+    private fun targetSchema(): String =
+        if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
+
     override fun onCreateInputView(): View {
         keyboardView = MegaKeyboardView(this, prefs, app.clipboard, this)
-        scope.launch {
-            if (engine.hasDictReady()) {
-                val targetSchema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
-                runCatching {
-                    engine.ensureStarted(false)
-                    engine.switchSchema(targetSchema)
-                }
-            }
-            refreshKeyboardUi()
-        }
+        ensureEngineReady()
         return keyboardView
     }
 
@@ -70,13 +65,20 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         super.onStartInputView(info, restarting)
         isPasswordField = isPasswordInput(info)
         resetTurnState()
+        if (isPasswordField) {
+            isEnglishMode = true
+            keyboardView.setEnglishMode(true)
+        }
+        ensureEngineReady(clearComp = true)
+    }
+
+    private fun ensureEngineReady(clearComp: Boolean = false) {
+        refreshKeyboardUi()
         scope.launch {
             if (engine.hasDictReady()) {
-                val targetSchema = if (prefs.layoutMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
                 runCatching {
-                    engine.ensureStarted(false)
-                    engine.switchSchema(targetSchema)
-                    engine.clearComposition()
+                    engine.ensureStarted(targetSchema(), prefs)
+                    if (clearComp) engine.clearComposition()
                 }
             }
             refreshKeyboardUi()
@@ -86,7 +88,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         scope.launch {
-            if (engine.isStarted) runCatching { engine.clearComposition() }
+            if (engine.isStarted && !engine.isDeploying) runCatching { engine.clearComposition() }
             resetTurnState()
         }
     }
@@ -99,7 +101,11 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     private fun refreshKeyboardUi() {
         if (!::keyboardView.isInitialized) return
         val offsets = if (prefs.adaptiveTouchEnabled) habit.loadAllTouchOffsets() else emptyMap()
-        keyboardView.refreshPreferences(offsets, engine.hasDictReady())
+        keyboardView.refreshPreferences(
+            offsets = offsets,
+            dictReady = engine.hasDictReady(),
+            isDeploying = engine.isDeploying,
+        )
         keyboardView.updateComposing("", emptyList(), "")
     }
 
@@ -120,6 +126,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     private fun resetTurnState() {
         currentRawInput = ""
         currentT9Digits = ""
+        t9LockedPrefix = ""
         hadBackspaceInTurn = false
         abandonedWrongCode = null
         pendingTouchSamples.clear()
@@ -130,7 +137,10 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             commitAndLearn(snap.commitText, codeBeforeAction)
         }
         currentRawInput = snap.rawInput
-        if (!snap.isComposing) currentT9Digits = ""
+        if (!snap.isComposing) {
+            currentT9Digits = ""
+            t9LockedPrefix = ""
+        }
         val before = readBeforeCursor()
         val ranked = CandidateReranker.merge(
             rawInput = snap.rawInput,
@@ -186,50 +196,69 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     // ===== KeyboardActionListener =====
 
     override fun onLetterKey(char: Char, normDx: Float, normDy: Float) {
-        if (isEnglishMode || isPasswordField || !engine.hasDictReady()) {
+        if (isEnglishMode || isPasswordField || !engine.hasDictReady() || engine.isDeploying) {
             currentInputConnection?.commitText(char.toString(), 1)
             return
         }
         pendingTouchSamples += Triple(char, normDx, normDy)
         val prevCode = currentRawInput
         scope.launch {
+            if (!engine.isStarted || engine.currentSchemaId != "wanxiang") {
+                engine.ensureStarted("wanxiang", prefs)
+            }
             val snap = engine.processKey(char.code)
-            applySnapshot(snap, prevCode + char)
+            if (!snap.handled && !snap.isComposing && snap.commitText.isNullOrEmpty()) {
+                // 永不吞键：若引擎未能消费，直接直出字母
+                currentInputConnection?.commitText(char.toString(), 1)
+            } else {
+                applySnapshot(snap, prevCode + char)
+            }
         }
     }
 
     override fun onT9Digit(digit: Char) {
-        if (isEnglishMode || isPasswordField || !engine.hasDictReady()) {
+        if (isPasswordField || !engine.hasDictReady() || engine.isDeploying) {
             currentInputConnection?.commitText(digit.toString(), 1)
             return
         }
         currentT9Digits += digit
         val prevCode = currentRawInput
         scope.launch {
+            if (!engine.isStarted || engine.currentSchemaId != "wanxiang_t9") {
+                engine.ensureStarted("wanxiang_t9", prefs)
+            }
             val snap = engine.processKey(digit.code)
-            applySnapshot(snap, prevCode + digit)
+            if (!snap.handled && !snap.isComposing && snap.commitText.isNullOrEmpty()) {
+                currentT9Digits = currentT9Digits.dropLast(1)
+                currentInputConnection?.commitText(digit.toString(), 1)
+            } else {
+                applySnapshot(snap, prevCode + digit)
+            }
         }
     }
 
     override fun onT9SyllableLocked(syllable: String) {
-        // 锁定左侧音节：直接向 26 键或 T9 引擎注入该音节以精准过滤
+        // wanxiang_t9 原生支持小写拼音字母 + 剩余 T9 数字混输，无需切换 schema！
         scope.launch {
-            if (!engine.hasDictReady()) return@launch
-            engine.switchSchema("wanxiang")
+            if (!engine.hasDictReady() || engine.isDeploying) return@launch
+            if (!engine.isStarted || engine.currentSchemaId != "wanxiang_t9") {
+                engine.ensureStarted("wanxiang_t9", prefs)
+            }
+            val restDigits = currentT9Digits.drop(syllable.length)
+            t9LockedPrefix += syllable
+            currentT9Digits = restDigits
             engine.clearComposition()
             var lastSnap: MegaRimeEngine.EngineSnapshot? = null
-            for (ch in syllable) {
+            val fullSeq = t9LockedPrefix + restDigits
+            for (ch in fullSeq) {
                 lastSnap = engine.processKey(ch.code)
             }
-            // 保留剩余未消费的 T9 数字
-            val rest = currentT9Digits.drop(syllable.length)
-            currentT9Digits = rest
-            if (lastSnap != null) applySnapshot(lastSnap, syllable)
+            if (lastSnap != null) applySnapshot(lastSnap, fullSeq)
         }
     }
 
     override fun onCommitDirect(text: String) {
-        if (currentRawInput.isNotEmpty() && engine.isStarted) {
+        if (currentRawInput.isNotEmpty() && engine.isStarted && !engine.isDeploying) {
             val codeSnapshot = currentRawInput
             scope.launch {
                 val snap = engine.commitComposition()
@@ -245,13 +274,17 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     override fun onBackspace() {
-        if (currentRawInput.isNotEmpty() && engine.isStarted) {
+        if (currentRawInput.isNotEmpty() && engine.isStarted && !engine.isDeploying) {
             if (!hadBackspaceInTurn && currentRawInput.length >= 2) {
                 abandonedWrongCode = currentRawInput
             }
             hadBackspaceInTurn = true
             pendingTouchSamples.clear()
-            if (currentT9Digits.isNotEmpty()) currentT9Digits = currentT9Digits.dropLast(1)
+            if (currentT9Digits.isNotEmpty()) {
+                currentT9Digits = currentT9Digits.dropLast(1)
+            } else if (t9LockedPrefix.isNotEmpty()) {
+                t9LockedPrefix = t9LockedPrefix.dropLast(1)
+            }
             scope.launch {
                 val snap = engine.processKey(MegaRimeEngine.KEY_BACKSPACE)
                 applySnapshot(snap, currentRawInput)
@@ -262,16 +295,15 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     override fun onBackspaceSwipeWord() {
-        if (currentRawInput.isNotEmpty() && engine.isStarted) {
+        if (currentRawInput.isNotEmpty() && engine.isStarted && !engine.isDeploying) {
             onClearComposition()
         } else {
-            // 退格左滑删除光标前 4 个字（快速整词删除）
             currentInputConnection?.deleteSurroundingText(4, 0)
         }
     }
 
     override fun onSpace() {
-        if (currentRawInput.isNotEmpty() && engine.isStarted) {
+        if (currentRawInput.isNotEmpty() && engine.isStarted && !engine.isDeploying) {
             val first = latestRankedCandidates.firstOrNull()
             if (first != null) {
                 onCandidateClick(first)
@@ -288,7 +320,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     override fun onEnter() {
-        if (currentRawInput.isNotEmpty() && engine.isStarted) {
+        if (currentRawInput.isNotEmpty() && engine.isStarted && !engine.isDeploying) {
             val raw = currentRawInput
             scope.launch {
                 engine.clearComposition()
@@ -313,7 +345,6 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
                 val snap = engine.selectCandidate(candidate.rimeIndex)
                 applySnapshot(snap, codeSnapshot)
             } else {
-                // 来自习惯大脑的直达词（上下文/简拼/纠错）：直接上屏并清空 Rime 缓冲
                 engine.clearComposition()
                 commitAndLearn(candidate.text, codeSnapshot)
                 keyboardView.updateComposing("", emptyList(), "")
@@ -324,17 +355,17 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     override fun onCandidateLongPress(candidate: CandidateReranker.RankedCandidate) {
         val codeSnapshot = currentRawInput
         val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("管理词条：「${candidate.text}」")
-            .setItems(arrayOf("置顶为当前编码首选", "遗忘此词（不再优先推荐）")) { _, which ->
+            .setTitle(candidate.text)
+            .setItems(arrayOf("置顶为首选", "遗忘此词")) { _, which ->
                 if (which == 0) {
                     habit.pinWord(codeSnapshot, candidate.text)
-                    Toast.makeText(this, "已置顶「${candidate.text}」", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "已置顶", Toast.LENGTH_SHORT).show()
                 } else {
                     habit.forgetWord(candidate.text)
                     if (candidate.rimeIndex >= 0) {
                         scope.launch { runCatching { engine.deleteCandidate(candidate.rimeIndex) } }
                     }
-                    Toast.makeText(this, "已遗忘「${candidate.text}」", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "已遗忘", Toast.LENGTH_SHORT).show()
                 }
             }
             .create()
@@ -350,7 +381,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
 
     override fun onClearComposition() {
         scope.launch {
-            if (engine.isStarted) {
+            if (engine.isStarted && !engine.isDeploying) {
                 engine.clearComposition()
             }
             resetTurnState()
@@ -360,10 +391,11 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
 
     override fun onToggleLayout(newMode: KeyboardLayoutMode) {
         prefs.layoutMode = newMode
+        isEnglishMode = false
         val schema = if (newMode == KeyboardLayoutMode.T9_9) "wanxiang_t9" else "wanxiang"
         scope.launch {
-            if (engine.hasDictReady()) {
-                runCatching { engine.switchSchema(schema) }
+            if (engine.hasDictReady() && !engine.isDeploying) {
+                runCatching { engine.ensureStarted(schema, prefs) }
             }
             resetTurnState()
             keyboardView.updateComposing("", emptyList(), "")
