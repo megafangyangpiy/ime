@@ -1,7 +1,7 @@
 # megaMyIME 项目交接文档（Handoff）
 
 > 更新时间：2026-12-02  
-> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.15`，永久固定签名已生效，提交 `94aab57`）  
+> 当前代码版本：`main` 分支（最新已上线安卓端 `v3.0.16`，永久固定签名已生效，提交 `c2f0212`）  
 > GitHub 仓库：`https://github.com/megafangyangpiy/ime.git`  
 > 线上发布页：`https://study.megarecharge.org/rime/`
 
@@ -37,10 +37,11 @@
   - Token 保存在服务器 `/opt/rime-builder/sync-server/sync.env`（权限 `600`，严禁写入 Git）。
 - **精简现代下载页**（`https://study.megarecharge.org/rime/`）：主屏只留安卓/Windows 必装卡片并自动置顶当前设备，多余离线文件折叠在底部。
 
-### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.15` · 永久固定签名）
-- **工程路径**：`android-native/`（独立纯净 Android 工程，包名 `org.megarecharge.myime`，**APK 8.95 MB**，内置 **50.8 万条**融合词库——雾凇 `base+ext` + 萌娘百科 `moegirl` + 腾讯高频专名 + 万象地名名人，零同文界面代码与设置残留）。
+### 2.2 安卓端（已正式进入路线 3 纯净自研 · 线上最新 `v3.0.16` · 永久固定签名）
+- **工程路径**：`android-native/`（独立纯净 Android 工程，包名 `org.megarecharge.myime`，**APK 11.98 MB**，内置 **50.8 万条**融合词库 + **50 万条**中文上下文搭配索引，零同文界面代码与设置残留）。
 - **已实现模块**：
-  - **开箱即用 50.8 万词库 + Rime 引擎探针校验**（`engine/MegaRimeEngine.kt` + `scripts/build_builtin_dict.py`）：内置 `mega_26` + `mega_t9` 大词库，版本变更时自动更新重编（约 2 秒完成），开箱即支持「明日方舟」「阿米娅」「罗德岛」「黑神话悟空」「王者荣耀」「维护权利」等专名整词首选；选方案时带真实按键候选探针校验，彻底免疫半成品 `build/`。
+  - **开箱即用 50.8 万词库 + Rime 引擎探针校验**（`engine/MegaRimeEngine.kt` + `scripts/build_builtin_dict.py`）：内置 `mega_26` + `mega_t9` 大词库（雾凇 `base+ext` + 萌娘百科 `moegirl` + 腾讯高频专名 + 万象地名名人），开箱即支持「明日方舟」「阿米娅」「罗德岛」「黑神话悟空」「王者荣耀」「维护权利」等专名整词首选；选方案时带真实按键候选探针校验，彻底免疫半成品 `build/`。
+  - **光标前已输出文本 50 万搭配实时纠歧 + 26 键智能拼写容错**（`habit/MegaContextCollocations.kt` + `ime/QwertyTypoCorrector.kt` + `scripts/build_collocations.py`）：每次按键主动读取 `InputConnection.getTextBeforeCursor(14, 0)`，无论前文是刚上屏、粘贴还是已有文本（如 `使出|` + `quanli` → 首选「全力」，`保证合法|` + `quanli` → 首选「权利」，`正确行使|` + `quanli` → 首选「权力」）均在 0.02ms 内实时纠歧；26 键结合键帽落点偏移 `(dx, dy)` 自动纠正邻键误触（`qusnli`、`nihap`、`mihao`、`mingtifangzhou`）、顺序颠倒（`nhiao`）与连按/漏键。
   - **极速镜像与断点续传下载器**（`data/MegaPackUpdater.kt`）：CNB 国内高速镜像（~4.9 MB/s）优先 + 自有服务器自动回退 + HTTP Range 断点续传 + 实时网速显示；扩展词库与 373M 语法模型独立下载。
   - **微信输入法风格 App UI**（`ui/MainActivity.kt`）：极简浅灰白分组列表 + 微信绿 `#07C160`，3 个清晰 Tab（首页 / 键盘 / 更多），全面去除冗余解释性文字；键盘页提供 26 键/九键可视化卡片与 10 组模糊拼音多选。
   - **微信输入法风格原生键盘与标点快输**（`ime/MegaKeyboardView.kt` + `KeyboardTheme.kt` + `MegaInputMethodService.kt`）：
