@@ -34,11 +34,16 @@ jobs:
           python3 android/apply_megamyime_patch.py trime-src
 
       - name: Fetch official v3.3.13 prebuilt arm64-v8a JNI libs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          APK_URL=$(curl -fsSL "https://api.github.com/repos/osfans/trime/releases/tags/${TRIME_TAG}" \
-            | python3 -c 'import json,sys; print(next(a["browser_download_url"] for a in json.load(sys.stdin)["assets"] if a["name"].endswith("arm64-v8a-release.apk")))')
-          echo "Downloading prebuilt JNI from: $APK_URL"
-          curl -fsSL -o trime-official.apk "$APK_URL"
+          APK_URL="https://github.com/osfans/trime/releases/download/v3.3.13/com.osfans.trime-v3.3.13-0-gb5cad1a4-arm64-v8a-release.apk"
+          if ! curl -fsSL --retry 3 -o trime-official.apk "$APK_URL"; then
+            APK_URL=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/osfans/trime/releases/tags/${TRIME_TAG}" \
+              | python3 -c 'import json,sys; print(next(a["browser_download_url"] for a in json.load(sys.stdin)["assets"] if a["name"].endswith("arm64-v8a-release.apk")))')
+            curl -fsSL --retry 3 -o trime-official.apk "$APK_URL"
+          fi
           mkdir -p prebuilt_extract trime-src/app/prebuilt
           unzip -q trime-official.apk 'lib/arm64-v8a/*' -d prebuilt_extract
           cp -r prebuilt_extract/lib/* trime-src/app/prebuilt/
