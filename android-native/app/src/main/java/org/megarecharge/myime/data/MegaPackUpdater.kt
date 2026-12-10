@@ -93,27 +93,30 @@ class MegaPackUpdater(
             }
         }
 
-        // 3. 写入核心配置与模糊音覆写，并等待 Rime 真正编译部署完成
-        engine.writeLocalOverrides(prefs, includeFullWanxiang = true)
+        // 3. 仅在词库/热词有变动或尚未编译完成时才重写配置并部署，避免无变动时误触发重编译
         if (changed || !engine.hasFullCompiledBuild() || !engine.isStarted) {
-            onProgress("正在编译完整词库（首次约 30~60 秒）...", 85)
+            engine.writeLocalOverrides(prefs, includeFullWanxiang = true)
+            onProgress(
+                if (engine.hasFullCompiledBuild()) "正在增量更新热词..." else "正在编译完整词库（首次约 30~60 秒）...",
+                85,
+            )
             val isT9 = prefs.layoutMode == KeyboardLayoutMode.T9_9
             val ok = engine.deploy(
                 isT9 = isT9,
                 prefs = prefs,
                 includeFullWanxiang = true,
-                wipeBuildFirst = !engine.hasFullCompiledBuild(),
+                wipeBuildFirst = false,
             )
             onProgress(if (ok) "完整词库已就绪" else "已就绪", 100)
             UpdateResult(
                 updated = true,
                 version = version.ifBlank { "已安装" },
                 hotwordCount = hotwordCount,
-                message = if (hotwordCount > 0) "已就绪（热词 $hotwordCount 条）" else "完整词库已就绪",
+                message = if (hotwordCount > 0) "已更新（热词 $hotwordCount 条）" else "完整词库已就绪",
             )
         } else {
-            onProgress("已是最新", 100)
-            UpdateResult(false, version, hotwordCount, "已是最新")
+            onProgress("完整词库已是最新", 100)
+            UpdateResult(false, version, hotwordCount, "完整词库已是最新")
         }
     }
 

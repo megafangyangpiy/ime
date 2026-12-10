@@ -93,9 +93,9 @@ class MegaRimeEngine(context: Context) {
 
     fun hasFullCompiledBuild(): Boolean {
         val b = File(userDir, "build")
-        return File(b, "wanxiang.table.bin").let { it.isFile && it.length() > 10_000_000L } &&
-            File(b, "wanxiang.prism.bin").let { it.isFile && it.length() > 50_000L } &&
-            File(b, "wanxiang_t9.prism.bin").let { it.isFile && it.length() > 20_000L }
+        return File(b, "wanxiang.table.bin").let { it.isFile && it.length() > 1_000_000L } &&
+            File(b, "wanxiang.prism.bin").let { it.isFile && it.length() > 20_000L } &&
+            File(b, "wanxiang_t9.prism.bin").let { it.isFile && it.length() > 10_000L }
     }
 
     fun hasBuiltinCompiledBuild(): Boolean {
@@ -175,19 +175,24 @@ class MegaRimeEngine(context: Context) {
         runCatching { wxDict.writeText(updated, Charsets.UTF_8) }
     }
 
-    /** 保持与 rime_jni.cc 中 trime_traits.distribution_code_name = "trime" 一致，防止每次启动误触发重编译。 */
+    /**
+     * 保持与 rime_jni.cc 中 distribution_code_name = "trime" 及固定 RIME_DIST_VERSION 一致，
+     * 彻底避免每次升级 APK 后因版本号变化被 librime 误判而整库重编译。
+     */
     fun ensureInstallationYaml(deviceId: String) {
         val inst = File(userDir, "installation.yaml")
         val syncDir = File(userDir, "sync").absolutePath.replace("\\", "/")
         if (inst.isFile) {
             val txt = runCatching { inst.readText(Charsets.UTF_8) }.getOrDefault("")
-            if ("distribution_code_name: megaMyIME" !in txt) return
+            if ("distribution_code_name: trime" in txt && "distribution_version: \"$RIME_DIST_VERSION\"" in txt) {
+                return
+            }
         }
         inst.writeText(
             """
             distribution_code_name: trime
             distribution_name: Trime
-            distribution_version: "${BuildConfig.VERSION_NAME}"
+            distribution_version: "$RIME_DIST_VERSION"
             installation_id: "$deviceId"
             sync_dir: "$syncDir"
             """.trimIndent() + "\n",
@@ -385,11 +390,16 @@ class MegaRimeEngine(context: Context) {
         ensureBuiltinExtracted(prefs?.deviceId ?: "android-phone")
         if (isCurrentSchemaMatching(isT9) && hasCompiledBuild()) return
 
-        // 若本地没有任何已编译完成的 .table.bin（包括旧版残留半成品 build/），优先 0.5 秒快速编译内置 11 万词库立即可用
+        // 若本地没有任何已编译完成的 .table.bin（包括旧版残留半成品 build/），优先保留已下载词库进行构建
         if (!hasCompiledBuild()) {
             lifecycleMutex.withLock {
                 if (!hasCompiledBuild()) {
-                    deployInternalLocked(isT9 = isT9, prefs = prefs, includeFullWanxiang = false, wipeBuildFirst = true)
+                    deployInternalLocked(
+                        isT9 = isT9,
+                        prefs = prefs,
+                        includeFullWanxiang = hasFullDictReady(),
+                        wipeBuildFirst = false,
+                    )
                 }
             }
             return
@@ -410,7 +420,7 @@ class MegaRimeEngine(context: Context) {
                 Rime.startupRime(
                     sharedDir.absolutePath,
                     userDir.absolutePath,
-                    BuildConfig.VERSION_NAME,
+                    RIME_DIST_VERSION,
                     false,
                 )
                 isStarted = true
@@ -466,7 +476,7 @@ class MegaRimeEngine(context: Context) {
                 Rime.startupRime(
                     sharedDir.absolutePath,
                     userDir.absolutePath,
-                    BuildConfig.VERSION_NAME,
+                    RIME_DIST_VERSION,
                     true,
                 )
                 isStarted = true
@@ -788,6 +798,7 @@ class MegaRimeEngine(context: Context) {
 
     companion object {
         const val BUILTIN_VERSION = "v2_500k"
+        const val RIME_DIST_VERSION = "3.0"
         const val KEY_BACKSPACE = 0xff08
         const val KEY_RETURN = 0xff0d
         const val KEY_ESCAPE = 0xff1b

@@ -222,15 +222,22 @@ private fun HomeTab() {
     val scope = rememberCoroutineScope()
 
     var imeEnabled by remember { mutableStateOf(isImeEnabled(ctx)) }
-    var fullDictReady by remember {
-        mutableStateOf(app.rimeEngine.hasFullDictReady() && app.rimeEngine.hasFullCompiledBuild())
-    }
+    var fullDictDownloaded by remember { mutableStateOf(app.rimeEngine.hasFullDictReady()) }
+    var fullDictCompiled by remember { mutableStateOf(app.rimeEngine.hasFullCompiledBuild()) }
     var modelReady by remember { mutableStateOf(app.rimeEngine.hasGramModelReady()) }
     var hasModelPart by remember {
         mutableStateOf(File(app.rimeEngine.userDir, "wanxiang-lts-zh-hans.gram.part").let { it.isFile && it.length() > 0 })
     }
 
-    var dictStatus by remember { mutableStateOf(if (fullDictReady) "完整词库已就绪" else "已内置 50 万词库（含游戏/热词）") }
+    var dictStatus by remember {
+        mutableStateOf(
+            when {
+                fullDictDownloaded && fullDictCompiled -> "完整词库已就绪"
+                fullDictDownloaded -> "已下载完整词库（点击更新热词）"
+                else -> "已内置 50 万词库（含游戏/热词）"
+            },
+        )
+    }
     var dictProgress by remember { mutableIntStateOf(0) }
     var dictBusy by remember { mutableStateOf(false) }
 
@@ -247,8 +254,14 @@ private fun HomeTab() {
 
     LaunchedEffect(Unit) {
         imeEnabled = isImeEnabled(ctx)
-        fullDictReady = app.rimeEngine.hasFullDictReady() && app.rimeEngine.hasFullCompiledBuild()
+        fullDictDownloaded = app.rimeEngine.hasFullDictReady()
+        fullDictCompiled = app.rimeEngine.hasFullCompiledBuild()
         modelReady = app.rimeEngine.hasGramModelReady()
+        dictStatus = when {
+            fullDictDownloaded && fullDictCompiled -> "完整词库已就绪"
+            fullDictDownloaded -> "已下载完整词库（点击更新热词）"
+            else -> "已内置 50 万词库（含游戏/热词）"
+        }
         runCatching {
             val res = MegaAppUpdater(prefs).checkUpdate()
             appCheck = res
@@ -321,7 +334,8 @@ private fun HomeTab() {
                                             dictStatus = stage
                                             dictProgress = pct
                                         }
-                                        fullDictReady = app.rimeEngine.hasFullDictReady() && app.rimeEngine.hasFullCompiledBuild()
+                                        fullDictDownloaded = app.rimeEngine.hasFullDictReady()
+                                        fullDictCompiled = app.rimeEngine.hasFullCompiledBuild()
                                         dictStatus = res.message
                                         Toast.makeText(ctx, res.message, Toast.LENGTH_SHORT).show()
                                     } catch (e: Exception) {
@@ -334,7 +348,7 @@ private fun HomeTab() {
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         ) {
-                            Text(if (fullDictReady) "更新" else "下载", fontSize = 13.5.sp)
+                            Text(if (fullDictDownloaded) "更新" else "下载", fontSize = 13.5.sp)
                         }
                     }
                     if (dictBusy || dictProgress in 1..99) {
