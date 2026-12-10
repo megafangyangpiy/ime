@@ -491,6 +491,8 @@ private fun KeyboardTab() {
     var layout by remember { mutableStateOf(prefs.layoutMode) }
     var theme by remember { mutableStateOf(prefs.themeId) }
     var heightPct by remember { mutableFloatStateOf(prefs.keyboardHeightPercent.toFloat()) }
+    var keySizePct by remember { mutableFloatStateOf(prefs.keySizePercent.toFloat()) }
+    var bottomLift by remember { mutableFloatStateOf(prefs.bottomLiftDp.toFloat()) }
     var vibMs by remember { mutableIntStateOf(prefs.vibrationMs) }
     var popup by remember { mutableStateOf(prefs.keyPopupPreview) }
     var spaceCursor by remember { mutableStateOf(prefs.swipeSpaceCursor) }
@@ -632,6 +634,40 @@ private fun KeyboardTab() {
                             prefs.keyboardHeightPercent = it.toInt()
                         },
                         valueRange = 85f..125f,
+                        colors = SliderDefaults.colors(thumbColor = WeGreen, activeTrackColor = WeGreen),
+                    )
+                }
+                GroupDivider()
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("按键大小", fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.weight(1f))
+                        Text("${keySizePct.toInt()}%", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Slider(
+                        value = keySizePct,
+                        onValueChange = {
+                            keySizePct = it
+                            prefs.keySizePercent = it.toInt()
+                        },
+                        valueRange = 85f..120f,
+                        colors = SliderDefaults.colors(thumbColor = WeGreen, activeTrackColor = WeGreen),
+                    )
+                }
+                GroupDivider()
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("底部防误触抬高", fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.weight(1f))
+                        Text("${bottomLift.toInt()} dp", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Slider(
+                        value = bottomLift,
+                        onValueChange = {
+                            bottomLift = it
+                            prefs.bottomLiftDp = it.toInt()
+                        },
+                        valueRange = 0f..48f,
                         colors = SliderDefaults.colors(thumbColor = WeGreen, activeTrackColor = WeGreen),
                     )
                 }

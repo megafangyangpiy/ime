@@ -35,7 +35,7 @@ class MegaAppUpdater(private val prefs: MegaPrefs) {
 
     suspend fun checkUpdate(): CheckResult = withContext(Dispatchers.IO) {
         val baseUrl = prefs.packBaseUrl.trimEnd('/')
-        val manifest = JSONObject(httpGetText("$baseUrl/manifest.json"))
+        val manifest = JSONObject(httpGetText("$baseUrl/manifest.json?t=${System.currentTimeMillis()}"))
         val appInfo = manifest.optJSONObject("clients")?.optJSONObject("android_megamyime")
             ?: return@withContext CheckResult(
                 false, BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
@@ -54,7 +54,7 @@ class MegaAppUpdater(private val prefs: MegaPrefs) {
             currentVersionName = BuildConfig.VERSION_NAME,
             remoteVersionName = remoteName,
             remoteVersionCode = remoteCode,
-            apkUrl = "$baseUrl/$relPath",
+            apkUrl = "$baseUrl/$relPath?v=$remoteCode",
             apkBytes = apkBytes,
             apkSha256 = apkSha,
             message = if (hasUpdate) "发现新版本 v$remoteName（当前 v${BuildConfig.VERSION_NAME}）" else "当前已是最新版本 v${BuildConfig.VERSION_NAME}",
@@ -63,17 +63,19 @@ class MegaAppUpdater(private val prefs: MegaPrefs) {
 
     suspend fun downloadApk(context: Context, check: CheckResult, onProgress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
+            // 下载前实时拉取最新 manifest，防止页面停留期间发了新版导致旧 SHA256 校验失败
+            val active = runCatching { checkUpdate() }.getOrDefault(check)
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val part = File(dir, "megaMyIME.apk.part")
             val finalFile = File(dir, "megaMyIME.apk")
-            val conn = (URL(check.apkUrl).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(active.apkUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 setRequestProperty("User-Agent", "megaMyIME/3.0")
             }
             try {
                 if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
-                val total = if (conn.contentLengthLong > 0) conn.contentLengthLong else check.apkBytes
+                val total = if (conn.contentLengthLong > 0) conn.contentLengthLong else active.apkBytes
                 var read = 0L
                 var lastPct = -1
                 val buf = ByteArray(65536)
@@ -97,7 +99,7 @@ class MegaAppUpdater(private val prefs: MegaPrefs) {
             } finally {
                 conn.disconnect()
             }
-            if (check.apkSha256.isNotBlank() && !sha256(part).equals(check.apkSha256, ignoreCase = true)) {
+            if (active.apkSha256.isNotBlank() && !sha256(part).equals(active.apkSha256, ignoreCase = true)) {
                 part.delete()
                 throw IllegalStateException("安装包 SHA256 校验失败")
             }

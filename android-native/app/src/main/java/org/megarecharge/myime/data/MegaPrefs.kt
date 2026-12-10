@@ -62,6 +62,16 @@ class MegaPrefs(context: Context) {
         get() = prefs.getInt("keyboard_height_pct", 100).coerceIn(85, 125)
         set(v) = prefs.edit().putInt("keyboard_height_pct", v.coerceIn(85, 125)).apply()
 
+    /** 单个按键大小缩放（85 ~ 120，默认 100，控制键帽宽高、间距与字号） */
+    var keySizePercent: Int
+        get() = prefs.getInt("key_size_pct", 100).coerceIn(85, 120)
+        set(v) = prefs.edit().putInt("key_size_pct", v.coerceIn(85, 120)).apply()
+
+    /** 键盘底部抬高空隙（0 ~ 48dp，默认 20dp，避免全面屏底部上滑误触） */
+    var bottomLiftDp: Int
+        get() = prefs.getInt("bottom_lift_dp", 20).coerceIn(0, 48)
+        set(v) = prefs.edit().putInt("bottom_lift_dp", v.coerceIn(0, 48)).apply()
+
     /** 按键震动时长（ms）：0=关, 8=轻, 16=中, 28=强 */
     var vibrationMs: Int
         get() = prefs.getInt("vibration_ms", 10).coerceIn(0, 40)

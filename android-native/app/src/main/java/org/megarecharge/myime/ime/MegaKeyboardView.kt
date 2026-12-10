@@ -106,6 +106,7 @@ class MegaKeyboardView(
     private val numpadPanel: LinearLayout
     private val clipPanel: LinearLayout
     private val emojiPanel: LinearLayout
+    private val bottomLiftSpacer: View
     private val modeSwitchChip: TextView
 
     private val candidatePool = ArrayList<TextView>(24)
@@ -317,13 +318,22 @@ class MegaKeyboardView(
         bodyContainer.addView(clipPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         bodyContainer.addView(emojiPanel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
+        // 底部防误触抬高留白区（吸收边缘误触，避免与全面屏底部上滑手势冲突）
+        bottomLiftSpacer = View(context).apply {
+            setBackgroundColor(palette.bg)
+            isClickable = true
+        }
+        addView(bottomLiftSpacer, LayoutParams(LayoutParams.MATCH_PARENT, dp(prefs.bottomLiftDp)))
+
         applyThemeAndSize()
         syncVisiblePanel()
     }
 
     private fun computeBodyHeight(): Int {
         val base = dp(234)
-        return (base * prefs.keyboardHeightPercent) / 100
+        val hFactor = prefs.keyboardHeightPercent / 100f
+        val kFactor = 0.65f + 0.35f * (prefs.keySizePercent / 100f)
+        return (base * hFactor * kFactor).toInt()
     }
 
     private fun makeToolbarChip(label: String, onClick: () -> Unit): TextView = TextView(context).apply {
@@ -437,7 +447,9 @@ class MegaKeyboardView(
         }
         expandBtn.setTextColor(palette.funcText)
         bodyContainer.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, computeBodyHeight())
-        qwertyCanvas.invalidate()
+        bottomLiftSpacer.setBackgroundColor(palette.bg)
+        bottomLiftSpacer.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(prefs.bottomLiftDp))
+        qwertyCanvas.rebuildLayout()
         t9Root.removeAllViews()
         buildT9Keyboard()
         renderT9Syllables()
@@ -702,6 +714,7 @@ class MegaKeyboardView(
         orientation = VERTICAL
         gravity = Gravity.CENTER
         isClickable = true
+        val fontScale = 0.86f + 0.14f * (prefs.keySizePercent / 100f)
         val (bg, pressed) = when {
             isAccent -> palette.accentBg to palette.accentPressedBg
             isFunc -> palette.funcKeyBg to palette.funcKeyPressedBg
@@ -711,18 +724,18 @@ class MegaKeyboardView(
         if (subLabel.isNotEmpty()) {
             addView(TextView(context).apply {
                 text = subLabel
-                textSize = 10f
+                textSize = 10f * fontScale
                 gravity = Gravity.CENTER
                 setTextColor(if (isAccent) palette.accentText else palette.hintText)
             })
         }
         addView(TextView(context).apply {
             text = mainLabel
-            textSize = when {
+            textSize = (when {
                 mainLabel == "⌫" -> 18f
                 mainLabel.length <= 2 -> 15.5f
                 else -> 14f
-            }
+            }) * fontScale
             typeface = when {
                 isAccent -> Typeface.DEFAULT_BOLD
                 !isFunc && subLabel.isNotEmpty() -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -737,6 +750,20 @@ class MegaKeyboardView(
                 },
             )
         })
+        // 实体微缩放回弹动画（按下立刻缩至 0.93x，松手 110ms 弹性回弹）
+        setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(0.93f).scaleY(0.93f).setDuration(40L).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+                }
+            }
+            false
+        }
         setOnClickListener { onClick() }
     }
 
@@ -1083,7 +1110,12 @@ class MegaKeyboardView(
         if (ms <= 0) return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vib.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
+                val amp = when {
+                    ms <= 10 -> 130
+                    ms <= 18 -> 195
+                    else -> 255
+                }
+                vib.vibrate(VibrationEffect.createOneShot(ms.toLong(), amp))
             } else {
                 @Suppress("DEPRECATION")
                 vib.vibrate(ms.toLong())
@@ -1104,8 +1136,17 @@ class MegaKeyboardView(
     // ===== 微信输入法风格原生 Canvas 26 键（全键盘上滑数字与标点快输） =====
     private inner class QwertyCanvasView(ctx: Context) : View(ctx) {
 
+        private data class KeyPulse(
+            val key: KeyRect,
+            val startMs: Long,
+            val isSwipeUp: Boolean,
+            val previewText: String,
+        )
+
         private val keys = ArrayList<KeyRect>(36)
+        private val pulses = ArrayList<KeyPulse>(8)
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
@@ -1130,6 +1171,13 @@ class MegaKeyboardView(
             }
         }
 
+        fun rebuildLayout() {
+            if (width > 0 && height > 0) {
+                buildKeyRects(width.toFloat(), height.toFloat())
+            }
+            invalidate()
+        }
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             buildKeyRects(w.toFloat(), h.toFloat())
@@ -1138,10 +1186,12 @@ class MegaKeyboardView(
         private fun buildKeyRects(w: Float, h: Float) {
             keys.clear()
             if (w <= 0f || h <= 0f) return
-            val padX = dpF(2.5f)
-            val padY = dpF(5.5f)
-            val gapX = dpF(3f)
-            val gapY = dpF(6.5f)
+            // 根据用户「按键大小 (85%~120%)」动态调节键帽间距与边缘留白，放大时键帽更饱满宽大
+            val sizeRatio = ((prefs.keySizePercent - 85f) / 35f).coerceIn(0f, 1f)
+            val padX = dpF(6.5f - sizeRatio * 5.0f)   // 85%->6.5dp, 100%->4.3dp, 120%->1.5dp
+            val padY = dpF(8.0f - sizeRatio * 4.0f)   // 85%->8.0dp, 100%->6.3dp, 120%->4.0dp
+            val gapX = dpF(5.2f - sizeRatio * 3.4f)   // 85%->5.2dp, 100%->3.7dp, 120%->1.8dp
+            val gapY = dpF(9.0f - sizeRatio * 4.5f)   // 85%->9.0dp, 100%->7.0dp, 120%->4.5dp
             val rowH = (h - padY * 2 - gapY * 3) / 4f
 
             data class Spec(val code: String, val label: String, val hint: String = "", val swipe: String = hint)
@@ -1225,28 +1275,132 @@ class MegaKeyboardView(
             addRow(3, r4, weights = listOf(1.3f, 0.9f, 3.6f, 0.9f, 1.1f, 1.6f), funcs = setOf("NUM", "LANG"), accents = setOf("ENTER"))
         }
 
+        private fun resolvePreviewLabel(k: KeyRect, swipedUp: Boolean): String = when {
+            swipedUp && k.swipeValue.isNotEmpty() -> resolveSwipeOutput(k)
+            isShiftUpper && k.code.length == 1 -> k.label.uppercase()
+            k.code == "COMMA" -> if (isEnglishMode) "," else "，"
+            k.code == "PERIOD" -> if (isEnglishMode) "." else "。"
+            else -> k.label
+        }
+
+        private fun drawPopupBubble(canvas: Canvas, ak: KeyRect, previewStr: String, swipedUp: Boolean, alphaFraction: Float, popScale: Float) {
+            val a = (alphaFraction.coerceIn(0f, 1f) * 255).toInt()
+            if (a <= 2) return
+            val popW = ak.rect.width() * 1.42f
+            val popH = ak.rect.height() * 1.22f
+            val cx = ak.rect.centerX().coerceIn(popW / 2f + dpF(4f), width - popW / 2f - dpF(4f))
+            val bottom = (ak.rect.top - dpF(6f)).coerceAtLeast(popH + dpF(2f))
+            val popRect = RectF(cx - popW / 2f, bottom - popH, cx + popW / 2f, bottom)
+
+            canvas.save()
+            canvas.scale(popScale, popScale, popRect.centerX(), popRect.bottom)
+
+            // 悬浮阴影
+            shadowPaint.color = palette.shadow
+            shadowPaint.alpha = (a * 0.55f).toInt()
+            canvas.drawRoundRect(
+                popRect.left, popRect.top + dpF(2.5f), popRect.right, popRect.bottom + dpF(2.5f),
+                dpF(9f), dpF(9f), shadowPaint,
+            )
+            bgPaint.color = palette.popupBg
+            bgPaint.alpha = a
+            canvas.drawRoundRect(popRect, dpF(9f), dpF(9f), bgPaint)
+
+            borderPaint.color = if (swipedUp) palette.accentBg else palette.popupBorder
+            borderPaint.alpha = a
+            borderPaint.strokeWidth = dpF(if (swipedUp) 1.4f else 0.9f)
+            canvas.drawRoundRect(popRect, dpF(9f), dpF(9f), borderPaint)
+
+            textPaint.color = if (swipedUp) palette.accentBg else palette.popupText
+            textPaint.alpha = a
+            textPaint.textSize = if (previewStr.length >= 2) dpF(20f) else dpF(25f)
+            textPaint.typeface = Typeface.DEFAULT_BOLD
+            val fm = textPaint.fontMetrics
+            canvas.drawText(
+                previewStr,
+                popRect.centerX(),
+                popRect.centerY() - (fm.ascent + fm.descent) / 2f,
+                textPaint,
+            )
+            textPaint.alpha = 255
+            bgPaint.alpha = 255
+            borderPaint.alpha = 255
+            shadowPaint.alpha = 255
+            canvas.restore()
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+            val now = SystemClock.uptimeMillis()
             val r = dpF(6.5f)
-            val shadowOff = dpF(1f)
-            shadowPaint.color = palette.shadow
+            val shadowOff = dpF(1.2f)
+            val fontScale = 0.86f + 0.14f * (prefs.keySizePercent / 100f)
+
+            // 清理已播放完的余晖动画（总时长 140ms）
+            val pulseIter = pulses.iterator()
+            while (pulseIter.hasNext()) {
+                if (now - pulseIter.next().startMs >= 140L) pulseIter.remove()
+            }
 
             for (k in keys) {
                 val pressed = k == activeKey
+                val pulse = if (!pressed) pulses.lastOrNull { it.key.code == k.code } else null
+                val pulseProgress = if (pulse != null) ((now - pulse.startMs) / 140f).coerceIn(0f, 1f) else 1f
+                // ease-out 回弹曲线
+                val easeOut = 1f - (1f - pulseProgress) * (1f - pulseProgress)
+                val keyScale = when {
+                    pressed -> 0.94f
+                    pulse != null -> 0.94f + 0.06f * easeOut
+                    else -> 1f
+                }
+                val pressDropY = when {
+                    pressed -> dpF(1.4f)
+                    pulse != null -> dpF(1.4f) * (1f - easeOut)
+                    else -> 0f
+                }
+
+                canvas.save()
+                if (keyScale != 1f || pressDropY != 0f) {
+                    canvas.translate(0f, pressDropY)
+                    canvas.scale(keyScale, keyScale, k.rect.centerX(), k.rect.centerY())
+                }
+
                 bgPaint.color = when {
                     k.isAccent -> if (pressed) palette.accentPressedBg else palette.accentBg
                     k.isFunc -> if (pressed) palette.funcKeyPressedBg else palette.funcKeyBg
                     else -> if (pressed) palette.keyPressedBg else palette.keyBg
                 }
-                canvas.drawRoundRect(
-                    k.rect.left, k.rect.top + shadowOff, k.rect.right, k.rect.bottom + shadowOff, r, r, shadowPaint,
-                )
+                if (!pressed) {
+                    shadowPaint.color = palette.shadow
+                    canvas.drawRoundRect(
+                        k.rect.left, k.rect.top + shadowOff, k.rect.right, k.rect.bottom + shadowOff, r, r, shadowPaint,
+                    )
+                }
                 canvas.drawRoundRect(k.rect, r, r, bgPaint)
+
+                // 按下与松手 140ms 触发反馈光晕（微信绿轻柔高光，显著增强按键确认感）
+                val glowAlpha = when {
+                    pressed && !k.isAccent -> 55
+                    pulse != null && !k.isAccent -> ((1f - easeOut) * 65f).toInt().coerceIn(0, 65)
+                    else -> 0
+                }
+                if (glowAlpha > 0) {
+                    glowPaint.color = palette.accentBg
+                    glowPaint.alpha = glowAlpha
+                    canvas.drawRoundRect(k.rect, r, r, glowPaint)
+                    if (pressed) {
+                        borderPaint.color = palette.accentBg
+                        borderPaint.alpha = 140
+                        borderPaint.strokeWidth = dpF(1.1f)
+                        canvas.drawRoundRect(k.rect, r, r, borderPaint)
+                        borderPaint.alpha = 255
+                    }
+                }
 
                 if (k.hint.isNotEmpty()) {
                     hintPaint.color = palette.hintText
-                    hintPaint.textSize = dpF(8.8f)
-                    canvas.drawText(k.hint, k.rect.right - dpF(7.5f), k.rect.top + dpF(10.5f), hintPaint)
+                    hintPaint.textSize = dpF(8.8f) * fontScale
+                    canvas.drawText(k.hint, k.rect.right - dpF(7.2f), k.rect.top + dpF(10.5f), hintPaint)
                 }
 
                 val displayLabel = when {
@@ -1264,49 +1418,43 @@ class MegaKeyboardView(
                     k.isFunc -> palette.funcText
                     else -> palette.keyText
                 }
-                textPaint.textSize = when {
+                textPaint.textSize = (when {
                     k.code.length == 1 -> dpF(20.5f)
                     k.code == "BACK" || k.code == "SHIFT" -> dpF(17.5f)
                     k.code == "LANG" -> dpF(13.5f)
                     else -> dpF(14.5f)
-                }
-                textPaint.typeface = if (k.isAccent || k.code == "LANG") Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                }) * fontScale
+                textPaint.typeface = if (k.isAccent || k.code == "LANG" || pressed) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 val fm = textPaint.fontMetrics
                 val cy = k.rect.centerY() + (if (k.hint.isNotEmpty() && k.code.length == 1) dpF(2f) else 0f) - (fm.ascent + fm.descent) / 2f
                 canvas.drawText(displayLabel, k.rect.centerX(), cy, textPaint)
+                canvas.restore()
             }
 
-            // 按键悬浮预览（上滑时实时切换预览目标标点/数字！）
-            val ak = activeKey
-            if (prefs.keyPopupPreview && ak != null && (ak.code.length == 1 || ak.swipeValue.isNotEmpty()) && !isSwipingSpace && !ak.isFunc && !ak.isAccent) {
-                val popW = ak.rect.width() * 1.38f
-                val popH = ak.rect.height() * 1.18f
-                val cx = ak.rect.centerX().coerceIn(popW / 2f + dpF(4f), width - popW / 2f - dpF(4f))
-                val bottom = (ak.rect.top - dpF(5f)).coerceAtLeast(popH + dpF(2f))
-                val popRect = RectF(cx - popW / 2f, bottom - popH, cx + popW / 2f, bottom)
-                bgPaint.color = palette.popupBg
-                canvas.drawRoundRect(popRect, dpF(8f), dpF(8f), bgPaint)
-                borderPaint.color = palette.popupBorder
-                borderPaint.strokeWidth = dpF(0.8f)
-                canvas.drawRoundRect(popRect, dpF(8f), dpF(8f), borderPaint)
-
-                val previewStr = when {
-                    isSwipingUpSymbol && ak.swipeValue.isNotEmpty() -> resolveSwipeOutput(ak)
-                    isShiftUpper && ak.code.length == 1 -> ak.label.uppercase()
-                    ak.code == "COMMA" -> if (isEnglishMode) "," else "，"
-                    ak.code == "PERIOD" -> if (isEnglishMode) "." else "。"
-                    else -> ak.label
+            // 按键悬浮预览气泡：按下时立刻弹出，松手后保留 70ms 渐隐，连打时每键确认感极强
+            if (prefs.keyPopupPreview) {
+                val ak = activeKey
+                if (ak != null && (ak.code.length == 1 || ak.swipeValue.isNotEmpty()) && !isSwipingSpace && !ak.isFunc && !ak.isAccent) {
+                    val holdProg = ((now - downTimeMs) / 55f).coerceIn(0f, 1f)
+                    val popScale = 0.88f + 0.12f * holdProg
+                    drawPopupBubble(canvas, ak, resolvePreviewLabel(ak, isSwipingUpSymbol), isSwipingUpSymbol, 1f, popScale)
+                } else {
+                    val lastPulse = pulses.lastOrNull()
+                    if (lastPulse != null && !lastPulse.key.isFunc && !lastPulse.key.isAccent &&
+                        (lastPulse.key.code.length == 1 || lastPulse.key.swipeValue.isNotEmpty())
+                    ) {
+                        val elapsed = now - lastPulse.startMs
+                        if (elapsed < 75L) {
+                            val fade = 1f - (elapsed / 75f)
+                            drawPopupBubble(canvas, lastPulse.key, lastPulse.previewText, lastPulse.isSwipeUp, fade, 0.96f + 0.04f * fade)
+                        }
+                    }
                 }
-                textPaint.color = if (isSwipingUpSymbol) palette.accentBg else palette.popupText
-                textPaint.textSize = if (previewStr.length >= 2) dpF(20f) else dpF(24f)
-                textPaint.typeface = Typeface.DEFAULT_BOLD
-                val fm = textPaint.fontMetrics
-                canvas.drawText(
-                    previewStr,
-                    popRect.centerX(),
-                    popRect.centerY() - (fm.ascent + fm.descent) / 2f,
-                    textPaint,
-                )
+            }
+
+            // 动画未结束时继续按屏幕刷新率驱动下一帧
+            if (pulses.isNotEmpty() || (activeKey != null && now - downTimeMs < 60L)) {
+                postInvalidateOnAnimation()
             }
         }
 
@@ -1414,10 +1562,21 @@ class MegaKeyboardView(
             handler.removeCallbacks(repeatBackspace)
             val ak = activeKey
             val swipedUp = isSwipingUpSymbol && (SystemClock.uptimeMillis() - downTimeMs >= 55L)
+            if (ak != null && !isSwipingSpace && !isSwipingBackspace) {
+                pulses.add(
+                    KeyPulse(
+                        key = ak,
+                        startMs = SystemClock.uptimeMillis(),
+                        isSwipeUp = swipedUp,
+                        previewText = resolvePreviewLabel(ak, swipedUp),
+                    ),
+                )
+                if (pulses.size > 6) pulses.removeAt(0)
+            }
             activeKey = null
             isSwipingUpSymbol = false
             activePointerId = MotionEvent.INVALID_POINTER_ID
-            invalidate()
+            postInvalidateOnAnimation()
             if (ak == null) return
             when {
                 ak.code == "SPACE" && isSwipingSpace -> Unit
