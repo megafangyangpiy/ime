@@ -657,6 +657,56 @@ class MegaRimeEngine(context: Context) {
         }
     }
 
+    /**
+     * 38ms 防抖异步邻键误触预测（专治合法误触串，如 nuhao->你好、quanlu->全力/权利、mihao->你好）：
+     * - 仅在用户打完词短暂停顿且缓冲未变化时运行，连打期间绝不阻塞主按键流；
+     * - 探测完毕无损恢复 Rime 状态。
+     */
+    suspend fun probeValidNeighborTypos(
+        expectedOrig: String,
+        touchSamples: List<Triple<Char, Float, Float>>,
+    ): EngineSnapshot? {
+        val snapSeq = pendingKeySeq.get()
+        if (expectedOrig.length !in 3..12 || expectedOrig.any { it !in 'a'..'z' }) return null
+        return withContext(rimeDispatcher) {
+            if (!isStarted || isDeploying || pendingKeySeq.get() != snapSeq) return@withContext null
+            runCatching {
+                val curRaw = Rime.getRimeRawInput()
+                if (curRaw != expectedOrig) return@runCatching null
+                val primaryResp = Rime.getRimeResponse(false)
+                if (primaryResp.composition.selStart != 0) return@runCatching null
+
+                val analysis = QwertyTypoCorrector.analyze(expectedOrig, touchSamples)
+                val probeList = analysis.alternatives.filter { it.score >= 115 }.take(2)
+                if (probeList.isEmpty() || pendingKeySeq.get() != snapSeq) return@runCatching null
+
+                val primarySnap = buildSnapshotFromResponse(true, primaryResp, emptyList())
+                val suggestions = ArrayList<CandidateReranker.TypoSuggestion>(4)
+                for (alt in probeList) {
+                    if (pendingKeySeq.get() != snapSeq) break
+                    Rime.clearRimeComposition()
+                    if (Rime.simulateRimeKeySequence(alt.code)) {
+                        val altResp = Rime.getRimeResponse(false)
+                        val altPre = (altResp.composition.preedit.orEmpty()).replace(TIPS_REGEX, "").trim()
+                        val altCands = altResp.candidates.candidates
+                        for (c in altCands.take(2)) {
+                            if (c.text.length >= alt.syllableCount) {
+                                suggestions += CandidateReranker.TypoSuggestion(
+                                    word = c.text,
+                                    correctedPreedit = altPre,
+                                    promoteToTop = false,
+                                )
+                            }
+                        }
+                    }
+                }
+                Rime.clearRimeComposition()
+                Rime.simulateRimeKeySequence(expectedOrig)
+                if (suggestions.isEmpty() || pendingKeySeq.get() != snapSeq) null else primarySnap.copy(typoSuggestions = suggestions)
+            }.getOrNull()
+        }
+    }
+
     suspend fun selectCandidate(index: Int): EngineSnapshot = withContext(rimeDispatcher) {
         if (!isStarted || isDeploying) return@withContext EMPTY_SNAPSHOT
         val handled = Rime.selectRimeCandidate(index, true)

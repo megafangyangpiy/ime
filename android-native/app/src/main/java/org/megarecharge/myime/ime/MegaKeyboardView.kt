@@ -83,6 +83,7 @@ class MegaKeyboardView(
     private var t9Syllables: List<String> = emptyList()
     private var touchOffsets: Map<Char, MegaHabitEngine.TouchOffset> = emptyMap()
     private var isComposingNow = false
+    private var currentRawInput = ""
 
     private val setupBanner: TextView
     private val preeditBar: LinearLayout
@@ -388,11 +389,17 @@ class MegaKeyboardView(
         updateComposing("", quick, "")
     }
 
-    fun updateComposing(preedit: String, ranked: List<CandidateReranker.RankedCandidate>, t9Digits: String) {
+    fun updateComposing(
+        preedit: String,
+        ranked: List<CandidateReranker.RankedCandidate>,
+        t9Digits: String,
+        rawInput: String = "",
+    ) {
         candidates = ranked
         val isPunctStrip = ranked.firstOrNull()?.rimeIndex == CandidateReranker.PUNCT_CANDIDATE_INDEX
         val composing = preedit.isNotEmpty() || ranked.isNotEmpty()
         isComposingNow = composing && !isPunctStrip
+        currentRawInput = if (isComposingNow) rawInput else ""
         preeditBar.visibility = if (preedit.isNotEmpty()) View.VISIBLE else View.INVISIBLE
         preeditText.text = preedit
         preeditText.setTextColor(palette.candidateFirstText)
@@ -1131,10 +1138,10 @@ class MegaKeyboardView(
         private fun buildKeyRects(w: Float, h: Float) {
             keys.clear()
             if (w <= 0f || h <= 0f) return
-            val padX = dpF(4f)
-            val padY = dpF(6f)
-            val gapX = dpF(4.5f)
-            val gapY = dpF(7f)
+            val padX = dpF(2.5f)
+            val padY = dpF(5.5f)
+            val gapX = dpF(3f)
+            val gapY = dpF(6.5f)
             val rowH = (h - padY * 2 - gapY * 3) / 4f
 
             data class Spec(val code: String, val label: String, val hint: String = "", val swipe: String = hint)
@@ -1329,24 +1336,58 @@ class MegaKeyboardView(
 
         private fun findBestKey(x: Float, y: Float): KeyRect? {
             if (keys.isEmpty()) return null
-            // 1) 所见即所得：触点直接落在某个键帽矩形内时，无条件精准命中该键，彻底杜绝偏移漂移导致的误触
+            // 1) 几何命中：先找直接命中的键帽，若落在间隙则就近吸附（拼写时底栏非字母键略微退让）
+            var directHit: KeyRect? = null
             for (k in keys) {
-                if (k.rect.contains(x, y)) return k
-            }
-            // 2) 触点落在键帽间隙时就近吸附；拼写中文时底栏非字母键（空格/逗号/句号/发送）略微退让，防下排字母误触底栏
-            var nearest: KeyRect? = null
-            var nearestScore = Float.MAX_VALUE
-            val bottomPenalty = if (isComposingNow) dpF(4f) else 0f
-            for (k in keys) {
-                val rawD = rectDist(k.rect, x, y)
-                val penalty = if (k.code.length != 1) bottomPenalty else 0f
-                val sc = rawD + penalty
-                if (sc < nearestScore) {
-                    nearestScore = sc
-                    nearest = k
+                if (k.rect.contains(x, y)) {
+                    directHit = k
+                    break
                 }
             }
-            return nearest?.takeIf { rectDist(it.rect, x, y) <= dpF(36f) }
+            if (directHit == null) {
+                var nearestScore = Float.MAX_VALUE
+                val bottomPenalty = if (isComposingNow) dpF(4f) else 0f
+                for (k in keys) {
+                    val rawD = rectDist(k.rect, x, y)
+                    val sc = rawD + (if (k.code.length != 1) bottomPenalty else 0f)
+                    if (sc < nearestScore) {
+                        nearestScore = sc
+                        directHit = k
+                    }
+                }
+                if (directHit == null || rectDist(directHit.rect, x, y) > dpF(36f)) return null
+            }
+
+            // 2) 动态拼音智能热区（中文 26 键拼写时生效）：
+            //    根据已输入拼音前缀自动扩大高频合法字母（如 i）的隐形热区、收缩不可能韵母（如 n+o/j+o/w+i/g+i）的热区，
+            //    解决想打 i 却按偏到左右 u/o 的核心痛点；键帽正中心点按有效字母时始终尊重原键。
+            if (!isEnglishMode && !isShiftUpper && directHit.code.length == 1 && currentRawInput.isNotEmpty()) {
+                val kw = directHit.rect.width().coerceAtLeast(1f)
+                val kh = directHit.rect.height().coerceAtLeast(1f)
+                val directBias = PinyinHitboxPredictor.hitBiasRatio(currentRawInput, directHit.code[0])
+                val distToDirectCenter = hypot(x - directHit.rect.centerX(), (y - directHit.rect.centerY()) * 0.9f)
+
+                // 若直接命中的是不可能韵母（directBias < -0.2），或触点落在键帽边缘区，则启用邻键拼音引力判定
+                if (directBias < -0.2f || distToDirectCenter > kw * 0.22f) {
+                    var best = directHit
+                    var bestEff = distToDirectCenter - directBias * kw
+                    for (k in keys) {
+                        if (k === directHit || k.code.length != 1) continue
+                        if (abs(k.rect.centerX() - directHit.rect.centerX()) > kw * 1.15f) continue
+                        if (abs(k.rect.centerY() - directHit.rect.centerY()) > kh * 1.15f) continue
+                        val d = hypot(x - k.rect.centerX(), (y - k.rect.centerY()) * 0.9f)
+                        if (d > kw * 0.95f) continue
+                        val b = PinyinHitboxPredictor.hitBiasRatio(currentRawInput, k.code[0])
+                        val eff = d - b * kw
+                        if (eff < bestEff) {
+                            bestEff = eff
+                            best = k
+                        }
+                    }
+                    return best
+                }
+            }
+            return directHit
         }
 
         // ===== 多指连打（rollover）：快速双拇指输入时，第二指按下即提交第一指，避免漏字 =====
@@ -1408,6 +1449,10 @@ class MegaKeyboardView(
                     if (isShiftUpper) {
                         isShiftUpper = false
                         invalidate()
+                    }
+                    // 乐观更新本地拼音前缀，确保双拇指高速连打下一键时动态拼音热区 0ms 立即生效
+                    if (!isEnglishMode && ch in 'a'..'z') {
+                        currentRawInput += ch
                     }
                     listener.onLetterKey(ch, normDx, normDy)
                 }

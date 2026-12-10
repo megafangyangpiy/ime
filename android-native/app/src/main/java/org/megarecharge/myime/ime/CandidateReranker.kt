@@ -130,14 +130,14 @@ object CandidateReranker {
             }
         }
 
-        // 4. Rime 前 2 个主候选
-        rimeCandidates.take(2).forEachIndexed { idx, c ->
+        // 4. Rime 第 1 个主候选
+        rimeCandidates.take(1).forEachIndexed { idx, c ->
             if (seen.add(c.text)) {
                 result += RankedCandidate(c.text, idx)
             }
         }
 
-        // 5. 柔性邻键容错备选（当原输入本身合法如 mingri->明日 时，将邻键整词如 mingti->命题 放在第 3~4 位方便手滑秒选）
+        // 5. 柔性邻键容错备选（当原输入本身合法如 nuhao->怒号 / quanlu->全路 时，将高概率邻键整词如 你好 / 全力 放在第 2~3 位方便手滑秒选）
         for (ts in typoSuggestions) {
             if (ts.promoteToTop) continue
             if (seen.add(ts.word)) {

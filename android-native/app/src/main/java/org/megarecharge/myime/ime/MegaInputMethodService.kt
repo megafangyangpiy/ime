@@ -13,8 +13,10 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.megarecharge.myime.MegaApp
@@ -63,6 +65,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     /** 单次拼写周期内缓存光标前文本，避免连打每个字母都发起跨进程 Binder IPC。 */
     private var cachedTurnBeforeCursor: String? = null
     private val renderGen = AtomicLong(0L)
+    private var typoDebounceJob: Job? = null
 
     private fun wantT9(): Boolean = prefs.layoutMode == KeyboardLayoutMode.T9_9
 
@@ -201,6 +204,8 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     private fun resetTurnState() {
+        typoDebounceJob?.cancel()
+        typoDebounceJob = null
         currentRawInput = ""
         currentT9Digits = ""
         t9LockedPrefix = ""
@@ -251,7 +256,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             }
             if (renderGen.get() == gen) {
                 latestRankedCandidates = outcome.candidates
-                keyboardView.updateComposing(outcome.displayPreedit, outcome.candidates, t9Snapshot)
+                keyboardView.updateComposing(outcome.displayPreedit, outcome.candidates, t9Snapshot, snap.rawInput)
             }
         }
     }
@@ -319,6 +324,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         pendingTouchSamples += Triple(char, normDx, normDy)
         val touchSnapshot = pendingTouchSamples.toList()
         val prevCode = currentRawInput
+        typoDebounceJob?.cancel()
         scope.launch {
             if (!app.collocations.isReady) {
                 withContext(Dispatchers.IO) { app.collocations.ensureLoaded() }
@@ -332,6 +338,19 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
                 currentInputConnection?.commitText(char.toString(), 1)
             } else {
                 applySnapshot(snap, prevCode + char)
+                // 若主输入本身合法（如误把 i 打成 u 变成 nuhao / quanlu），停顿 38ms 后异步预测邻键正确词（零卡顿）
+                if (snap.isComposing && snap.typoSuggestions.isEmpty() && snap.rawInput.length in 3..12) {
+                    val targetOrig = snap.rawInput
+                    typoDebounceJob?.cancel()
+                    typoDebounceJob = scope.launch {
+                        delay(38)
+                        if (currentRawInput != targetOrig) return@launch
+                        val enriched = engine.probeValidNeighborTypos(targetOrig, touchSnapshot)
+                        if (enriched != null && currentRawInput == targetOrig) {
+                            applySnapshot(enriched, targetOrig)
+                        }
+                    }
+                }
             }
         }
     }
