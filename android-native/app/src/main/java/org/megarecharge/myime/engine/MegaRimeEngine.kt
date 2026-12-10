@@ -276,24 +276,10 @@ class MegaRimeEngine(context: Context) {
         sb26.appendLine("  wanxiang_english/initial_quality: 0.8")
         sb26.appendLine("  wanxiang_english/max_candidates: 2")
         if (enabledFuzzy.isNotEmpty()) {
-            sb26.appendLine("  speller/algebra:")
-            sb26.appendLine("    __patch:")
-            if (FuzzyRule.N_L.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_nl")
-            if (FuzzyRule.F_H.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_hf")
-            if (FuzzyRule.R_L.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_rl")
-            if (FuzzyRule.K_G.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_kg")
-            if (FuzzyRule.EN_ENG.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_en_eng")
-            if (FuzzyRule.IN_ING.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_in_ing")
-            if (FuzzyRule.C_CH.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_c_ch")
-            if (FuzzyRule.Z_ZH.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_z_zh")
-            if (FuzzyRule.S_SH.id in enabledFuzzy) sb26.appendLine("      - wanxiang_algebra:/模糊音_s_sh")
-            if (FuzzyRule.AN_ANG.id in enabledFuzzy) {
-                sb26.appendLine("      - __append:")
-                sb26.appendLine("          - derive/(ā|á|ǎ|à|a)ng(.*)\$/\$1n\$2/")
-                sb26.appendLine("          - derive/(ā|á|ǎ|à|a)n([^g].*)?\$/\$1ng\$2/")
-            }
-            sb26.appendLine("      - wanxiang_algebra:/base/全拼")
-            sb26.appendLine("      - wanxiang_algebra:/26jian")
+            // 必须使用 Rime 原生列表追加语法 speller/algebra/+:，在全拼去声调之后追加 ASCII 模糊音规则
+            // （wanxiang.custom.yaml 的 patch 内嵌套 __patch 不会被 librime 二次展开，会导致模糊音失效）
+            sb26.appendLine("  speller/algebra/+:")
+            plainFuzzyLines.forEach { sb26.appendLine("    - $it") }
         }
         File(userDir, "wanxiang.custom.yaml").writeText(sb26.toString(), Charsets.UTF_8)
 
@@ -390,6 +376,20 @@ class MegaRimeEngine(context: Context) {
 
     suspend fun ensureStarted(isT9: Boolean, prefs: MegaPrefs? = null) {
         ensureBuiltinExtracted(prefs?.deviceId ?: "android-phone")
+        // 自动迁移旧版失效的 wanxiang.custom.yaml 模糊音配置（仅重建 prism，不重下词库）
+        if (prefs != null && hasFullDictReady()) {
+            val wxCustom = File(userDir, "wanxiang.custom.yaml")
+            val oldTxt = if (wxCustom.isFile) runCatching { wxCustom.readText(Charsets.UTF_8) }.getOrDefault("") else ""
+            if ("wanxiang_algebra:/模糊音_" in oldTxt || (prefs.fuzzyPinyinEnabled && "speller/algebra/+:" !in oldTxt)) {
+                lifecycleMutex.withLock {
+                    writeLocalOverrides(prefs, includeFullWanxiang = true)
+                    File(userDir, "build/wanxiang.prism.bin").delete()
+                    File(userDir, "build/wanxiang.schema.yaml").delete()
+                    deployInternalLocked(isT9 = isT9, prefs = prefs, includeFullWanxiang = true, wipeBuildFirst = false)
+                }
+                return
+            }
+        }
         if (isCurrentSchemaMatching(isT9) && hasCompiledBuild()) return
 
         // 若本地没有任何已编译完成的 .table.bin（包括旧版残留半成品 build/），优先保留已下载词库进行构建

@@ -149,6 +149,15 @@ class MegaPackUpdater(
         }
 
         val partFile = File(userDir, "wanxiang-lts-zh-hans.gram.part")
+        val partShaFile = File(userDir, "wanxiang-lts-zh-hans.gram.part.sha")
+        if (expectedSha.isNotBlank()) {
+            val savedPartSha = if (partShaFile.isFile) runCatching { partShaFile.readText(Charsets.UTF_8).trim() }.getOrDefault("") else ""
+            if (partFile.isFile && savedPartSha != expectedSha) {
+                // 上游语法模型已更新版本：清理旧版残留 .part，防止新旧版本错位拼接导致校验失败
+                partFile.delete()
+            }
+            runCatching { partShaFile.writeText(expectedSha, Charsets.UTF_8) }
+        }
         val urls = listOf(
             MegaPrefs.CNB_MODEL_URL,
             "$baseUrl/$ownRel",
@@ -163,7 +172,8 @@ class MegaPackUpdater(
             val actual = sha256(partFile)
             if (!actual.equals(expectedSha, ignoreCase = true)) {
                 partFile.delete()
-                throw IllegalStateException("文件校验失败，请重试")
+                partShaFile.delete()
+                throw IllegalStateException("文件校验失败，已清理残留，请重新点击下载")
             }
             prefs.installedModelSha256 = expectedSha
         }
@@ -173,6 +183,7 @@ class MegaPackUpdater(
             partFile.copyTo(modelFile, overwrite = true)
             partFile.delete()
         }
+        partShaFile.delete()
 
         if (engine.hasDictReady()) {
             onProgress("加载语法模型...", 94)
