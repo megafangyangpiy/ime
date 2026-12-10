@@ -428,6 +428,28 @@ class MegaHabitEngine(context: Context) :
         dirtyForSync = true
     }
 
+    /** 仅返回用户手动添加或长按置顶的自定义词条（界面展示清爽干净，不混入自动学习的日常流水词）。 */
+    fun getPinnedCustomWords(limit: Int = 100): List<HabitEntry> {
+        val list = mutableListOf<HabitEntry>()
+        readableDatabase.rawQuery(
+            "SELECT code, word, freq, last_used FROM user_phrases WHERE pinned = 1 ORDER BY last_used DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { cur ->
+            while (cur.moveToNext()) {
+                list += HabitEntry(
+                    code = cur.getString(0),
+                    word = cur.getString(1),
+                    score = cur.getInt(2).toDouble(),
+                    freq = cur.getInt(2),
+                    pinned = true,
+                    source = "自定义",
+                    probPercent = 100,
+                )
+            }
+        }
+        return list
+    }
+
     fun getTopLearnedPhrases(limit: Int = 40): List<HabitEntry> {
         val list = mutableListOf<HabitEntry>()
         val now = System.currentTimeMillis()

@@ -11,6 +11,7 @@ import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -106,6 +107,8 @@ class MegaKeyboardView(
     private val emojiPanel: LinearLayout
     private val modeSwitchChip: TextView
 
+    private val candidatePool = ArrayList<TextView>(24)
+    private var firstCandBg: GradientDrawable? = null
     private val t9Handler = Handler(Looper.getMainLooper())
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -156,34 +159,11 @@ class MegaKeyboardView(
         }
         addView(setupBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        preeditBar = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(4), dp(8), dp(1))
-            visibility = View.GONE
-        }
-        preeditText = TextView(context).apply {
-            textSize = 13.5f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.START
-        }
-        preeditClearBtn = TextView(context).apply {
-            text = "✕"
-            textSize = 13f
-            setPadding(dp(10), dp(2), dp(6), dp(2))
-            setOnClickListener {
-                haptic()
-                listener.onClearComposition()
-            }
-        }
-        preeditBar.addView(preeditText, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        preeditBar.addView(preeditClearBtn)
-        addView(preeditBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
+        // 顶部固定 50dp 高度条（待选拼音与候选词内嵌在同一固定高度条内，打字时键盘绝不上下跳动，杜绝误触！）
         topStrip = FrameLayout(context).apply {
             setBackgroundColor(palette.toolbarBg)
         }
-        addView(topStrip, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)))
+        addView(topStrip, LayoutParams(LayoutParams.MATCH_PARENT, dp(50)))
 
         toolbarRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -221,10 +201,41 @@ class MegaKeyboardView(
         })
         topStrip.addView(toolbarRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        candidateRow = LinearLayout(context).apply {
+        // preeditBar 内嵌在候选容器顶部的 15dp 紧凑行内，绝不撑开键盘高度
+        preeditBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(1), dp(6), 0)
+            visibility = View.INVISIBLE
+        }
+        preeditText = TextView(context).apply {
+            textSize = 11.5f
+            maxLines = 1
+            includeFontPadding = false
+            ellipsize = TextUtils.TruncateAt.START
+        }
+        preeditClearBtn = TextView(context).apply {
+            text = "✕"
+            textSize = 11f
+            includeFontPadding = false
+            setPadding(dp(8), 0, dp(4), 0)
+            setOnClickListener {
+                haptic()
+                listener.onClearComposition()
+            }
+        }
+        preeditBar.addView(preeditText, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        preeditBar.addView(preeditClearBtn)
+
+        candidateRow = LinearLayout(context).apply {
+            orientation = VERTICAL
             visibility = View.GONE
+        }
+        candidateRow.addView(preeditBar, LayoutParams(LayoutParams.MATCH_PARENT, dp(16)))
+
+        val candMainRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
         candidateScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -234,10 +245,26 @@ class MegaKeyboardView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), 0, dp(8), 0)
         }
+        // 预分配 24 个可复用候选词 TextView，按键时零对象创建、零 GC 卡顿
+        repeat(24) {
+            val tv = TextView(context).apply {
+                textSize = 16.5f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                includeFontPadding = false
+                setPadding(dp(11), dp(2), dp(11), dp(2))
+                visibility = View.GONE
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                    marginEnd = dp(4)
+                }
+            }
+            candidatePool += tv
+            candidateList.addView(tv)
+        }
         candidateScroll.addView(candidateList)
         expandBtn = TextView(context).apply {
             text = "▾"
-            textSize = 18f
+            textSize = 17f
             gravity = Gravity.CENTER
             setOnClickListener {
                 haptic()
@@ -248,8 +275,9 @@ class MegaKeyboardView(
                 }
             }
         }
-        candidateRow.addView(candidateScroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-        candidateRow.addView(expandBtn, LayoutParams(dp(42), LayoutParams.MATCH_PARENT))
+        candMainRow.addView(candidateScroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        candMainRow.addView(expandBtn, LayoutParams(dp(40), LayoutParams.MATCH_PARENT))
+        candidateRow.addView(candMainRow, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         topStrip.addView(candidateRow, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         topDivider = View(context).apply { setBackgroundColor(palette.divider) }
@@ -365,7 +393,7 @@ class MegaKeyboardView(
         val isPunctStrip = ranked.firstOrNull()?.rimeIndex == CandidateReranker.PUNCT_CANDIDATE_INDEX
         val composing = preedit.isNotEmpty() || ranked.isNotEmpty()
         isComposingNow = composing && !isPunctStrip
-        preeditBar.visibility = if (preedit.isNotEmpty()) View.VISIBLE else View.GONE
+        preeditBar.visibility = if (preedit.isNotEmpty()) View.VISIBLE else View.INVISIBLE
         preeditText.text = preedit
         preeditText.setTextColor(palette.candidateFirstText)
         preeditClearBtn.setTextColor(palette.hintText)
@@ -441,36 +469,38 @@ class MegaKeyboardView(
     }
 
     private fun renderCandidates() {
-        candidateList.removeAllViews()
-        candidates.take(24).forEachIndexed { idx, cand ->
-            val tv = TextView(context).apply {
-                text = cand.text
-                textSize = 17f
-                gravity = Gravity.CENTER
-                if (idx == 0) {
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(palette.candidateFirstText)
-                    background = roundedBg(palette.candidateFirstBg, 8f)
+        val bgFirst = firstCandBg ?: roundedBg(palette.candidateFirstBg, 7f).also { firstCandBg = it }
+        bgFirst.setColor(palette.candidateFirstBg)
+        val count = minOf(candidates.size, candidatePool.size)
+        for (i in 0 until candidatePool.size) {
+            val tv = candidatePool[i]
+            if (i < count) {
+                val cand = candidates[i]
+                tv.visibility = View.VISIBLE
+                if (tv.text != cand.text) tv.text = cand.text
+                if (i == 0) {
+                    tv.typeface = Typeface.DEFAULT_BOLD
+                    tv.setTextColor(palette.candidateFirstText)
+                    if (tv.background !== bgFirst) tv.background = bgFirst
                 } else {
-                    setTextColor(palette.candidateText)
+                    tv.typeface = Typeface.DEFAULT
+                    tv.setTextColor(palette.candidateText)
+                    if (tv.background != null) tv.background = null
                 }
-                setPadding(dp(12), dp(5), dp(12), dp(5))
-                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(34)).apply {
-                    marginEnd = dp(4)
-                }
-                setOnClickListener {
+                tv.setOnClickListener {
                     haptic()
                     listener.onCandidateClick(cand)
                 }
-                setOnLongClickListener {
+                tv.setOnLongClickListener {
                     haptic()
                     listener.onCandidateLongPress(cand)
                     true
                 }
+            } else {
+                if (tv.visibility != View.GONE) tv.visibility = View.GONE
             }
-            candidateList.addView(tv)
         }
-        candidateScroll.scrollTo(0, 0)
+        if (candidateScroll.scrollX != 0) candidateScroll.scrollTo(0, 0)
     }
 
     private fun renderExpandedCandidates() {
@@ -1077,6 +1107,7 @@ class MegaKeyboardView(
         private var activeKey: KeyRect? = null
         private var downX = 0f
         private var downY = 0f
+        private var downTimeMs = 0L
         private var isSwipingUpSymbol = false
         private var lastSpaceStepX = 0f
         private var isSwipingSpace = false
@@ -1298,40 +1329,24 @@ class MegaKeyboardView(
 
         private fun findBestKey(x: Float, y: Float): KeyRect? {
             if (keys.isEmpty()) return null
-            // 1) 先按“到按键矩形的距离”就近匹配：落在间隙/边缘的触点归属到最近的键，不再丢失
-            var nearest: KeyRect? = null
-            var nearestDist = Float.MAX_VALUE
+            // 1) 所见即所得：触点直接落在某个键帽矩形内时，无条件精准命中该键，彻底杜绝偏移漂移导致的误触
             for (k in keys) {
-                val d = rectDist(k.rect, x, y)
-                if (d < nearestDist) {
-                    nearestDist = d
+                if (k.rect.contains(x, y)) return k
+            }
+            // 2) 触点落在键帽间隙时就近吸附；拼写中文时底栏非字母键（空格/逗号/句号/发送）略微退让，防下排字母误触底栏
+            var nearest: KeyRect? = null
+            var nearestScore = Float.MAX_VALUE
+            val bottomPenalty = if (isComposingNow) dpF(4f) else 0f
+            for (k in keys) {
+                val rawD = rectDist(k.rect, x, y)
+                val penalty = if (k.code.length != 1) bottomPenalty else 0f
+                val sc = rawD + penalty
+                if (sc < nearestScore) {
+                    nearestScore = sc
                     nearest = k
                 }
             }
-            if (nearest == null || nearestDist > dpF(24f)) return nearest?.takeIf { nearestDist <= dpF(40f) }
-            if (nearest.code.length != 1 || !prefs.adaptiveTouchEnabled) return nearest
-
-            // 2) 自适应：仅在字母键之间微调，偏移量限幅，避免学习漂移导致越学越错
-            var best: KeyRect = nearest
-            var bestDist = Float.MAX_VALUE
-            for (k in keys) {
-                if (k.code.length != 1) continue
-                if (abs(k.rect.centerY() - nearest.rect.centerY()) > k.rect.height() * 1.6f) continue
-                val off = touchOffsets[k.code[0]]
-                val use = off != null && off.samples >= 8
-                val ox = if (use) off!!.dx.coerceIn(-0.22f, 0.22f) * k.rect.width() else 0f
-                val oy = if (use) off!!.dy.coerceIn(-0.22f, 0.22f) * k.rect.height() else 0f
-                // 纵向误差惩罚更低（手指习惯性偏下），横向按实际距离
-                val ddx = x - (k.rect.centerX() + ox)
-                val ddy = (y - (k.rect.centerY() + oy)) * 0.85f
-                val d = hypot(ddx, ddy)
-                if (d < bestDist) {
-                    bestDist = d
-                    best = k
-                }
-            }
-            // 自适应结果只允许落在直接命中键的相邻范围内
-            return if (rectDist(best.rect, x, y) <= best.rect.width() * 0.35f) best else nearest
+            return nearest?.takeIf { rectDist(it.rect, x, y) <= dpF(36f) }
         }
 
         // ===== 多指连打（rollover）：快速双拇指输入时，第二指按下即提交第一指，避免漏字 =====
@@ -1341,6 +1356,7 @@ class MegaKeyboardView(
             activePointerId = pointerId
             downX = x
             downY = y
+            downTimeMs = SystemClock.uptimeMillis()
             lastSpaceStepX = x
             isSwipingUpSymbol = false
             isSwipingSpace = false
@@ -1356,7 +1372,7 @@ class MegaKeyboardView(
         private fun finishKey() {
             handler.removeCallbacks(repeatBackspace)
             val ak = activeKey
-            val swipedUp = isSwipingUpSymbol
+            val swipedUp = isSwipingUpSymbol && (SystemClock.uptimeMillis() - downTimeMs >= 55L)
             activeKey = null
             isSwipingUpSymbol = false
             activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -1419,14 +1435,31 @@ class MegaKeyboardView(
                     val idx = event.findPointerIndex(activePointerId)
                     if (idx < 0) return true
                     val ex = event.getX(idx)
+                    val ey = event.getY(idx)
                     val dx = ex - downX
-                    val dy = event.getY(idx) - downY
-                    // 上滑阈值提高并要求明显纵向，减少点按时手指微动误出符号
-                    val nowSwipeUp = ak.swipeValue.isNotEmpty() && dy < -dpF(30f) && abs(dy) > abs(dx) * 1.5f
+                    val dy = ey - downY
+
+                    // 上滑输标点/数字：需明显垂直上滑 (>=44dp 且纵横比 >=2.2) 且按住 >=55ms，彻底杜绝快打时误出符号
+                    val heldLongEnough = SystemClock.uptimeMillis() - downTimeMs >= 55L
+                    val nowSwipeUp = heldLongEnough && ak.swipeValue.isNotEmpty() && dy < -dpF(44f) && abs(dy) > abs(dx) * 2.2f
                     if (nowSwipeUp != isSwipingUpSymbol) {
                         isSwipingUpSymbol = nowSwipeUp
                         invalidate()
                     }
+
+                    // 字母键微滑纠偏：若手指按下落在边缘并横向滑入正确字母键帽内（未触发上滑符号），实时跟随修正目标键
+                    if (!isSwipingUpSymbol && !isSwipingSpace && !isSwipingBackspace && ak.code.length == 1) {
+                        if (!ak.rect.contains(ex, ey) && abs(dx) > dpF(10f) && abs(dy) < dpF(28f)) {
+                            val movedKey = keys.firstOrNull { it.code.length == 1 && it.rect.contains(ex, ey) }
+                            if (movedKey != null && movedKey != ak) {
+                                activeKey = movedKey
+                                downX = ex
+                                downY = ey
+                                invalidate()
+                            }
+                        }
+                    }
+
                     if (ak.code == "SPACE" && prefs.swipeSpaceCursor && (isSwipingSpace || abs(dx) > dpF(20f))) {
                         if (!isSwipingSpace) {
                             isSwipingSpace = true

@@ -9,6 +9,7 @@ plugins {
 
 val megaVersionCode = System.getenv("MEGA_VERSION_CODE")?.toIntOrNull() ?: 30000001
 val megaVersionName = System.getenv("MEGA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "3.0.0"
+val megaBuiltinSyncToken = (System.getenv("MEGA_BUILTIN_SYNC_TOKEN") ?: "").replace("\\", "").replace("\"", "")
 
 android {
     namespace = "org.megarecharge.myime"
@@ -20,6 +21,7 @@ android {
         targetSdk = 35
         versionCode = megaVersionCode
         versionName = megaVersionName
+        buildConfigField("String", "DEFAULT_SYNC_TOKEN", "\"$megaBuiltinSyncToken\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -22,6 +22,7 @@ import org.megarecharge.myime.data.KeyboardLayoutMode
 import org.megarecharge.myime.data.MegaSyncManager
 import org.megarecharge.myime.engine.MegaRimeEngine
 import org.megarecharge.myime.ui.MainActivity
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * megaMyIME 原生 Android 输入法服务：
@@ -58,6 +59,10 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     private var initialEditorBefore: String = ""
     private var recentSessionTail: String = ""
     private var recentSessionTsMs: Long = 0L
+
+    /** 单次拼写周期内缓存光标前文本，避免连打每个字母都发起跨进程 Binder IPC。 */
+    private var cachedTurnBeforeCursor: String? = null
+    private val renderGen = AtomicLong(0L)
 
     private fun wantT9(): Boolean = prefs.layoutMode == KeyboardLayoutMode.T9_9
 
@@ -141,9 +146,8 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
 
     private fun refreshKeyboardUi() {
         if (!::keyboardView.isInitialized) return
-        val offsets = if (prefs.adaptiveTouchEnabled) habit.loadAllTouchOffsets() else emptyMap()
         keyboardView.refreshPreferences(
-            offsets = offsets,
+            offsets = emptyMap(),
             dictReady = engine.hasDictReady(),
             isDeploying = engine.isDeploying,
         )
@@ -203,6 +207,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         hadBackspaceInTurn = false
         abandonedWrongCode = null
         pendingTouchSamples.clear()
+        cachedTurnBeforeCursor = null
     }
 
     private fun applySnapshot(snap: MegaRimeEngine.EngineSnapshot, codeBeforeAction: String) {
@@ -213,23 +218,42 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         if (!snap.isComposing) {
             currentT9Digits = ""
             t9LockedPrefix = ""
+            cachedTurnBeforeCursor = null
+            latestRankedCandidates = emptyList()
+            renderGen.incrementAndGet()
+            keyboardView.updateComposing("", emptyList(), "")
+            return
         } else if (snap.unconsumedT9Digits.isNotEmpty() || t9LockedPrefix.isNotEmpty()) {
             currentT9Digits = snap.unconsumedT9Digits
         }
-        val before = readEffectiveBeforeCursor()
-        val outcome = CandidateReranker.mergeWithPreedit(
-            rawInput = snap.rawInput,
-            basePreedit = snap.preedit,
-            beforeCursor = before,
-            rimeCandidates = snap.candidates,
-            typoSuggestions = snap.typoSuggestions,
-            habitEngine = habit,
-            collocations = app.collocations,
-            enableHabit = prefs.habitLearningEnabled && !isPasswordField,
-            enableContext = prefs.contextRerankEnabled && !isPasswordField,
-        )
-        latestRankedCandidates = outcome.candidates
-        keyboardView.updateComposing(outcome.displayPreedit, outcome.candidates, currentT9Digits)
+
+        // 每词只在首个字母读取一次光标前文，连打后续字母直接复用缓存，消除跨进程 Binder 卡顿
+        val before = cachedTurnBeforeCursor ?: readEffectiveBeforeCursor().also { cachedTurnBeforeCursor = it }
+        val gen = renderGen.incrementAndGet()
+        val t9Snapshot = currentT9Digits
+        val enableHabit = prefs.habitLearningEnabled && !isPasswordField
+        val enableContext = prefs.contextRerankEnabled && !isPasswordField
+
+        // 将 SQLite 习惯查询与 50 万搭配重排放到后台线程，主线程仅做极轻量 UI 更新（绝不掉帧）
+        scope.launch {
+            val outcome = withContext(Dispatchers.Default) {
+                CandidateReranker.mergeWithPreedit(
+                    rawInput = snap.rawInput,
+                    basePreedit = snap.preedit,
+                    beforeCursor = before,
+                    rimeCandidates = snap.candidates,
+                    typoSuggestions = snap.typoSuggestions,
+                    habitEngine = habit,
+                    collocations = app.collocations,
+                    enableHabit = enableHabit,
+                    enableContext = enableContext,
+                )
+            }
+            if (renderGen.get() == gen) {
+                latestRankedCandidates = outcome.candidates
+                keyboardView.updateComposing(outcome.displayPreedit, outcome.candidates, t9Snapshot)
+            }
+        }
     }
 
     private fun commitAndLearn(text: String, code: String) {
@@ -341,8 +365,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
 
     private fun refreshBannerOnly() {
         if (!::keyboardView.isInitialized) return
-        val offsets = if (prefs.adaptiveTouchEnabled) habit.loadAllTouchOffsets() else emptyMap()
-        keyboardView.updateStatusBanner(offsets, engine.hasDictReady(), engine.isDeploying)
+        keyboardView.updateStatusBanner(emptyMap(), engine.hasDictReady(), engine.isDeploying)
     }
 
     override fun onT9SyllableLocked(syllable: String) {

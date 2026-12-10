@@ -2,6 +2,7 @@ package org.megarecharge.myime.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.megarecharge.myime.BuildConfig
 
 enum class KeyboardLayoutMode(val id: String, val label: String) {
     QWERTY_26("26", "26键"),
@@ -93,7 +94,7 @@ class MegaPrefs(context: Context) {
         set(v) = prefs.edit().putBoolean("habit_learning_enabled", v).apply()
 
     var adaptiveTouchEnabled: Boolean
-        get() = prefs.getBoolean("adaptive_touch_enabled", true)
+        get() = prefs.getBoolean("adaptive_touch_enabled", false)
         set(v) = prefs.edit().putBoolean("adaptive_touch_enabled", v).apply()
 
     var contextRerankEnabled: Boolean
@@ -110,7 +111,10 @@ class MegaPrefs(context: Context) {
         set(v) = prefs.edit().putString("sync_base_url", v.trim().trimEnd('/')).apply()
 
     var syncToken: String
-        get() = prefs.getString("sync_token", "") ?: ""
+        get() {
+            val saved = prefs.getString("sync_token", "")?.trim().orEmpty()
+            return saved.ifBlank { BuildConfig.DEFAULT_SYNC_TOKEN }
+        }
         set(v) = prefs.edit().putString("sync_token", v.trim()).apply()
 
     var deviceId: String
@@ -118,7 +122,7 @@ class MegaPrefs(context: Context) {
         set(v) = prefs.edit().putString("device_id", v.trim().ifBlank { "android-phone" }).apply()
 
     var syncEnabled: Boolean
-        get() = prefs.getBoolean("sync_enabled", false)
+        get() = prefs.getBoolean("sync_enabled", BuildConfig.DEFAULT_SYNC_TOKEN.isNotBlank())
         set(v) = prefs.edit().putBoolean("sync_enabled", v).apply()
 
     var installedModelSha256: String

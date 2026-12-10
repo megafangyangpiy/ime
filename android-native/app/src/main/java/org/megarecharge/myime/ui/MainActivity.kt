@@ -683,11 +683,8 @@ private fun MoreTab() {
 
     var learnOn by remember { mutableStateOf(prefs.habitLearningEnabled) }
     var ctxOn by remember { mutableStateOf(prefs.contextRerankEnabled) }
-    var touchOn by remember { mutableStateOf(prefs.adaptiveTouchEnabled) }
     var stats by remember { mutableStateOf(habit.getStats()) }
-    var topPhrases by remember { mutableStateOf(habit.getTopLearnedPhrases(20)) }
-    var topCtx by remember { mutableStateOf(habit.getTopContextHabits(20)) }
-    var dictTab by remember { mutableIntStateOf(0) }
+    var customWords by remember { mutableStateOf(habit.getPinnedCustomWords(100)) }
     var showAddDialog by remember { mutableStateOf(false) }
     var newWordText by remember { mutableStateOf("") }
     var newCodeText by remember { mutableStateOf("") }
@@ -699,12 +696,11 @@ private fun MoreTab() {
     var deviceId by remember { mutableStateOf(prefs.deviceId) }
     var syncMsg by remember {
         mutableStateOf(
-            if (prefs.lastSyncTimeMs > 0L) {
-                "上次同步 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(prefs.lastSyncTimeMs))
-            } else if (prefs.syncToken.isBlank()) {
-                "填写 Token 后开启云端备份"
-            } else {
-                "未同步"
+            when {
+                prefs.lastSyncTimeMs > 0L ->
+                    "已自动备份 · " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(prefs.lastSyncTimeMs))
+                prefs.syncEnabled && prefs.syncToken.isNotBlank() -> "已就绪，打字后将自动备份到云端"
+                else -> "未开启"
             },
         )
     }
@@ -720,14 +716,23 @@ private fun MoreTab() {
 
     fun refreshHabit() {
         stats = habit.getStats()
-        topPhrases = habit.getTopLearnedPhrases(20)
-        topCtx = habit.getTopContextHabits(20)
+        customWords = habit.getPinnedCustomWords(100)
+    }
+
+    fun triggerSilentCloudBackup() {
+        if (!prefs.syncEnabled || prefs.syncToken.isBlank()) return
+        scope.launch {
+            runCatching {
+                MegaSyncManager(prefs, app.rimeEngine, app.habitEngine).syncNow(force = false)
+                syncMsg = "已自动备份 · " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(prefs.lastSyncTimeMs))
+            }
+        }
     }
 
     if (showAddDialog) {
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("添加个人词条", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text("添加自定义词条", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -755,10 +760,11 @@ private fun MoreTab() {
                     onClick = {
                         if (habit.addCustomWord(newCodeText, newWordText, pin = true)) {
                             refreshHabit()
+                            triggerSilentCloudBackup()
                             newWordText = ""
                             newCodeText = ""
                             showAddDialog = false
-                            Toast.makeText(ctx, "已添加并置顶", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "已添加", Toast.LENGTH_SHORT).show()
                         } else {
                             Toast.makeText(ctx, "请输入有效词条和拼音", Toast.LENGTH_SHORT).show()
                         }
@@ -783,11 +789,9 @@ private fun MoreTab() {
         item {
             GroupHeader("智能输入")
             GroupCard {
-                SwitchRow("个人词频学习", learnOn) { learnOn = it; prefs.habitLearningEnabled = it }
+                SwitchRow("自学习打字习惯", learnOn) { learnOn = it; prefs.habitLearningEnabled = it }
                 GroupDivider()
                 SwitchRow("上下文纠歧", ctxOn) { ctxOn = it; prefs.contextRerankEnabled = it }
-                GroupDivider()
-                SwitchRow("触控热区校准", touchOn) { touchOn = it; prefs.adaptiveTouchEnabled = it }
                 GroupDivider()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -817,134 +821,92 @@ private fun MoreTab() {
             }
         }
 
-        // 2. 个人词库（展示次数 + 同码概率 + 前文习惯 + 手动添加）
+        // 2. 个人词库（仅展示用户手动添加或长按置顶的自定义词条，保持界面清爽）
         item {
             GroupHeader("个人词库")
             GroupCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    FilterChip(
-                        selected = dictTab == 0,
-                        onClick = { dictTab = 0 },
-                        label = { Text("常用词 (${stats.phraseCount})", fontSize = 12.5.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = WeGreenLight,
-                            selectedLabelColor = WeGreen,
-                        ),
+                    Text(
+                        "自定义词条 (${customWords.size})",
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
                     )
-                    FilterChip(
-                        selected = dictTab == 1,
-                        onClick = { dictTab = 1 },
-                        label = { Text("前文习惯 (${stats.contextCount})", fontSize = 12.5.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = WeGreenLight,
-                            selectedLabelColor = WeGreen,
-                        ),
-                    )
-                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showAddDialog = true }) {
-                        Text("+ 添加", color = WeGreen, fontSize = 13.sp)
+                        Text("+ 添加", color = WeGreen, fontSize = 13.5.sp)
                     }
                 }
                 GroupDivider()
-                if (dictTab == 0) {
-                    if (topPhrases.isEmpty()) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxWidth().padding(20.dp),
-                        ) {
-                            Text("暂无记录", fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        topPhrases.forEachIndexed { idx, item ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        (if (item.pinned) "📌 " else "") + item.word,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        "${item.code} · ${item.freq}次 · 概率 ${item.probPercent}%",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                IconButton(onClick = { habit.pinWord(item.code, item.word); refreshHabit() }) {
-                                    Icon(Icons.Rounded.PushPin, contentDescription = "置顶", tint = WeGreen)
-                                }
-                                IconButton(onClick = { habit.forgetWord(item.word); refreshHabit() }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除")
-                                }
-                            }
-                            if (idx < topPhrases.lastIndex) GroupDivider()
-                        }
+                if (customWords.isEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 16.dp),
+                    ) {
+                        Text(
+                            "暂无手动添加的词条（点右上角「+ 添加」或长按候选词置顶）",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 } else {
-                    if (topCtx.isEmpty()) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    customWords.forEachIndexed { idx, item ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                         ) {
-                            Text("暂无前文搭配记录", fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        topCtx.forEachIndexed { idx, item ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "${item.prevCtx} → ${item.word}",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        "${item.code} · ${item.freq}次 · 概率 ${item.probPercent}%",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        habit.forgetContextHabit(item.prevCtx, item.code, item.word)
-                                        refreshHabit()
-                                    },
-                                ) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除")
-                                }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.word, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                Text(item.code, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            if (idx < topCtx.lastIndex) GroupDivider()
+                            IconButton(
+                                onClick = {
+                                    habit.forgetWord(item.word)
+                                    refreshHabit()
+                                    triggerSilentCloudBackup()
+                                },
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除")
+                            }
                         }
+                        if (idx < customWords.lastIndex) GroupDivider()
                     }
                 }
-                if (topPhrases.isNotEmpty() || topCtx.isNotEmpty()) {
-                    GroupDivider()
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
-                        TextButton(onClick = {
+                GroupDivider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        "后台自学习记忆：${stats.phraseCount} 词",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
                             habit.clearAllHabits()
                             refreshHabit()
-                            Toast.makeText(ctx, "已清空", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Text("清空个人词库", color = MaterialTheme.colorScheme.error, fontSize = 13.5.sp)
-                        }
+                            Toast.makeText(ctx, "已重置学习记录", Toast.LENGTH_SHORT).show()
+                        },
+                    ) {
+                        Text("重置", color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp)
                     }
                 }
             }
         }
 
-        // 3. 云端备份与双端同步
+        // 3. 云端自动备份
         item {
-            GroupHeader("云端备份与双端同步")
+            GroupHeader("云端自动备份")
             GroupCard {
-                SwitchRow("自动云端同步", syncOn) { syncOn = it; prefs.syncEnabled = it }
+                SwitchRow("自动备份到云端", syncOn) {
+                    syncOn = it
+                    prefs.syncEnabled = it
+                    if (it) triggerSilentCloudBackup()
+                }
                 GroupDivider()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -957,7 +919,7 @@ private fun MoreTab() {
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         onClick = {
                             syncBusy = true
-                            syncMsg = "同步中..."
+                            syncMsg = "备份中..."
                             scope.launch {
                                 try {
                                     val res = MegaSyncManager(prefs, app.rimeEngine, app.habitEngine).syncNow(force = true)
@@ -972,7 +934,7 @@ private fun MoreTab() {
                             }
                         },
                     ) {
-                        Text("立即同步", fontSize = 13.5.sp)
+                        Text("立即备份", fontSize = 13.5.sp)
                     }
                 }
                 GroupDivider()
@@ -983,7 +945,7 @@ private fun MoreTab() {
                         .clickable { showServerCfg = !showServerCfg }
                         .padding(16.dp),
                 ) {
-                    Text("服务器配置", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("高级配置", fontSize = 15.sp, modifier = Modifier.weight(1f))
                     Text(if (showServerCfg) "收起" else "展开", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (showServerCfg) {

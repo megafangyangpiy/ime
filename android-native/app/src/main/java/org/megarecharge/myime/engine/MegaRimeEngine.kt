@@ -22,6 +22,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipInputStream
 
@@ -38,6 +39,7 @@ class MegaRimeEngine(context: Context) {
     }.asCoroutineDispatcher()
     private val lifecycleMutex = Mutex()
     private val deployInFlight = AtomicBoolean(false)
+    private val pendingKeySeq = AtomicLong(0L)
     private val pendingSync = AtomicReference<CompletableDeferred<Boolean>?>(null)
 
     val sharedDir: File = File(appCtx.filesDir, "rime_shared").apply { mkdirs() }
@@ -587,70 +589,72 @@ class MegaRimeEngine(context: Context) {
     }
 
     /**
-     * 26 键带智能拼写容错探测的按键处理：
-     * 在同一 Rime 线程中先处理真实按键，再对物理邻键误触/顺序颠倒/漏键重码候选做亚毫秒级整词探测，
-     * 探测完毕立即无损恢复原输入缓冲。
+     * 26 键极速按键 + 仅在明显误拼时触发的零卡顿容错探测：
+     * - 正常合法拼写（如 nihao / quanli / mingrifangzhou）零额外模拟，< 2ms 直出，丝滑跟手；
+     * - 若队列中已有后续新按键等待，立刻跳过耗时纠错探测，保证连打绝不掉帧；
+     * - 仅当编码确实拼不通（如 qusnli / nihap / nhiao / shemme）时才探测前 2 个最优纠正编码。
      */
     suspend fun processLetterWithTypo(
         keycode: Int,
         touchSamples: List<Triple<Char, Float, Float>>,
-    ): EngineSnapshot = withContext(rimeDispatcher) {
-        if (!isStarted || isDeploying) return@withContext EMPTY_SNAPSHOT
-        runCatching {
-            val handled = Rime.processRimeKey(keycode, 0)
-            val primaryResp = Rime.getRimeResponse(false)
-            val primarySnap = buildSnapshotFromResponse(handled, primaryResp, emptyList())
-            val orig = primarySnap.rawInput
+    ): EngineSnapshot {
+        val mySeq = pendingKeySeq.incrementAndGet()
+        return withContext(rimeDispatcher) {
+            if (!isStarted || isDeploying) return@withContext EMPTY_SNAPSHOT
+            runCatching {
+                val handled = Rime.processRimeKey(keycode, 0)
+                val primaryResp = Rime.getRimeResponse(false)
+                val primarySnap = buildSnapshotFromResponse(handled, primaryResp, emptyList())
+                val orig = primarySnap.rawInput
 
-            // 仅在尚未局部选词（selStart == 0）且纯小写编码长度适中时做纠错猜测
-            if (primaryResp.composition.selStart != 0 || orig.length !in 3..16 || orig.any { it !in 'a'..'z' }) {
-                return@runCatching primarySnap
-            }
+                // 若后续已有新按键在排队，立刻返回，绝不阻塞连打手感
+                if (pendingKeySeq.get() != mySeq) return@runCatching primarySnap
 
-            val analysis = QwertyTypoCorrector.analyze(orig, touchSamples)
-            if (analysis.alternatives.isEmpty()) return@runCatching primarySnap
+                // 仅在尚未局部选词（selStart == 0）且纯小写编码长度适中时检查是否拼错
+                if (primaryResp.composition.selStart != 0 || orig.length !in 3..14 || orig.any { it !in 'a'..'z' }) {
+                    return@runCatching primarySnap
+                }
 
-            val primaryTop = primarySnap.candidates.firstOrNull()?.text.orEmpty()
-            val primaryCoversAll = !analysis.rawIsBroken && primaryTop.length >= analysis.rawSyllableCount
+                // 正常拼写快速放行：若本身可切分为完整合法音节且 Rime 已给出整词候选，跳过全部纠错探测
+                val rawSyls = QwertyTypoCorrector.minCompleteSyllables(orig)
+                val primaryTop = primarySnap.candidates.firstOrNull()?.text.orEmpty()
+                if (rawSyls > 0 && primaryTop.length >= rawSyls) {
+                    return@runCatching primarySnap
+                }
 
-            // 原输入拼不通或未能覆盖整串词时，积极探测前 3 个纠错编码并允许置顶；原输入已完整成词时仅探测前 2 个高分邻键作备选
-            val probeList = if (!primaryCoversAll) {
-                analysis.alternatives.take(3)
-            } else if (orig.length <= 10) {
-                analysis.alternatives.filter { it.score >= 122 }.take(2)
-            } else {
-                emptyList()
-            }
-            if (probeList.isEmpty()) return@runCatching primarySnap
+                val analysis = QwertyTypoCorrector.analyze(orig, touchSamples)
+                if (analysis.alternatives.isEmpty() || pendingKeySeq.get() != mySeq) return@runCatching primarySnap
 
-            val suggestions = ArrayList<CandidateReranker.TypoSuggestion>(6)
-            for (alt in probeList) {
-                Rime.clearRimeComposition()
-                if (Rime.simulateRimeKeySequence(alt.code)) {
-                    val altResp = Rime.getRimeResponse(false)
-                    val altPre = (altResp.composition.preedit.orEmpty()).replace(TIPS_REGEX, "").trim()
-                    val altCands = altResp.candidates.candidates
-                    // 只采纳能够完整覆盖该纠错拼写全部音节的整词候选（杜绝单字碎片干扰）
-                    for (c in altCands.take(2)) {
-                        if (c.text.length >= alt.syllableCount) {
-                            suggestions += CandidateReranker.TypoSuggestion(
-                                word = c.text,
-                                correctedPreedit = altPre,
-                                promoteToTop = !primaryCoversAll,
-                            )
+                val probeList = analysis.alternatives.take(2)
+                val suggestions = ArrayList<CandidateReranker.TypoSuggestion>(4)
+                for (alt in probeList) {
+                    if (pendingKeySeq.get() != mySeq) break
+                    Rime.clearRimeComposition()
+                    if (Rime.simulateRimeKeySequence(alt.code)) {
+                        val altResp = Rime.getRimeResponse(false)
+                        val altPre = (altResp.composition.preedit.orEmpty()).replace(TIPS_REGEX, "").trim()
+                        val altCands = altResp.candidates.candidates
+                        for (c in altCands.take(2)) {
+                            if (c.text.length >= alt.syllableCount) {
+                                suggestions += CandidateReranker.TypoSuggestion(
+                                    word = c.text,
+                                    correctedPreedit = altPre,
+                                    promoteToTop = true,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // 无损恢复用户原始输入状态
-            Rime.clearRimeComposition()
-            Rime.simulateRimeKeySequence(orig)
+                // 无损恢复用户原始输入状态
+                Rime.clearRimeComposition()
+                Rime.simulateRimeKeySequence(orig)
 
-            if (suggestions.isEmpty()) primarySnap else primarySnap.copy(typoSuggestions = suggestions)
-        }.onFailure {
-            lastError = "processLetterWithTypo: ${it.message}"
-        }.getOrDefault(EMPTY_SNAPSHOT)
+                if (suggestions.isEmpty()) primarySnap else primarySnap.copy(typoSuggestions = suggestions)
+            }.onFailure {
+                lastError = "processLetterWithTypo: ${it.message}"
+            }.getOrDefault(EMPTY_SNAPSHOT)
+        }
     }
 
     suspend fun selectCandidate(index: Int): EngineSnapshot = withContext(rimeDispatcher) {

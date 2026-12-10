@@ -85,6 +85,12 @@ jobs:
             scp -i ~/.ssh/id_ed25519 "${USER}@${HOST}:/opt/rime-builder/signing/keystore.properties" keystore.properties
             chmod 600 keystore.properties
             echo "Using permanent signing keystore from private server."
+            SYNC_TOK=$(ssh -i ~/.ssh/id_ed25519 "${USER}@${HOST}" "grep -E '^MEGASYNC_TOKEN=' /opt/rime-builder/sync-server/sync.env | head -n 1 | cut -d= -f2- | tr -d '\r\n\"'\"'\"' '" 2>/dev/null || true)
+            if [ -n "$SYNC_TOK" ]; then
+              echo "::add-mask::${SYNC_TOK}"
+              echo "MEGA_BUILTIN_SYNC_TOKEN=${SYNC_TOK}" >> "$GITHUB_ENV"
+              echo "Injected private cloud sync token for zero-config auto backup."
+            fi
           else
             echo "::error::未配置固定签名密钥（SIGNING_KEY 或 DEPLOY_SSH_KEY），拒绝使用临时签名。"
             exit 1
