@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Build compact binary Chinese context collocation index (collocations.gz)
+"""Build compact binary Chinese context collocation index (collocations.zip)
 from rime-ice (base + ext + tencent) and moegirl dictionaries.
+
+Packaged as a ZIP archive (collocations.zip -> collocations.bin) rather than .gz
+because Android aapt2 strips the .gz extension during APK asset packaging.
 
 Each entry encodes a (prefix_1_to_3_chars, continuation_1_to_4_chars) collocation
 into a sorted 64-bit integer:
@@ -8,16 +11,16 @@ into a sorted 64-bit integer:
   low  8 bits = quantized score (1..255)
 
 Stored as big-endian count (uint32) followed by unsigned LEB128 deltas between
-consecutive uint64 entries, compressed with gzip level 9.
+consecutive uint64 entries, deflated at level 9 inside collocations.zip.
 
 Usage:
-  python3 build_collocations.py <rime-ice-cn_dicts-dir> <moegirl.dict.yaml> <out-collocations.gz>
+  python3 build_collocations.py <rime-ice-cn_dicts-dir> <moegirl.dict.yaml> <out-collocations.zip>
 """
-import gzip
 import math
 import os
 import struct
 import sys
+import zipfile
 
 FNV_OFFSET = 0xCBF29CE484222325
 FNV_PRIME = 0x100000001B3
@@ -110,15 +113,17 @@ def main():
     curated = [
         # 全力 vs 权利 vs 权力
         ("使出", "全力", 255), ("拼尽", "全力", 255), ("竭尽", "全力", 255), ("倾尽", "全力", 255),
-        ("用尽", "全力", 255), ("尽", "全力", 230), ("以", "全力", 215), ("出", "全力", 220),
-        ("付诸", "全力", 250), ("不遗", "余力", 250),
+        ("用尽", "全力", 255), ("拿出", "全力", 255), ("付出", "全力", 255), ("发挥", "全力", 250),
+        ("尽", "全力", 230), ("以", "全力", 215), ("出", "全力", 220), ("付诸", "全力", 250),
+        ("不遗", "余力", 250),
         ("合法", "权利", 255), ("维护", "权利", 255), ("保障", "权利", 255), ("侵犯", "权利", 255),
         ("基本", "权利", 255), ("公民", "权利", 255), ("正当", "权利", 255), ("人身", "权利", 255),
-        ("享有", "权利", 255), ("放弃", "权利", 250), ("保留", "权利", 250), ("民主", "权利", 250),
-        ("政治", "权利", 245), ("消费者", "权利", 255), ("受教育", "权利", 250),
+        ("享有", "权利", 255), ("拥有", "权利", 255), ("放弃", "权利", 250), ("保留", "权利", 250),
+        ("民主", "权利", 250), ("政治", "权利", 245), ("消费者", "权利", 255), ("受教育", "权利", 250),
         ("行使", "权力", 255), ("滥用", "权力", 255), ("国家", "权力", 255), ("最高", "权力", 250),
         ("公", "权力", 240), ("行政", "权力", 255), ("司法", "权力", 255), ("立法", "权力", 255),
         ("手中", "权力", 250), ("掌握", "权力", 255), ("移交", "权力", 255), ("下放", "权力", 255),
+        ("集中", "权力", 250), ("争夺", "权力", 255),
         # 反映 vs 反应
         ("强烈", "反应", 245), ("化学", "反应", 255), ("连锁", "反应", 255), ("不良", "反应", 255),
         ("过敏", "反应", 255), ("第一", "反应", 250), ("没有", "反应", 245), ("做出", "反应", 250),
@@ -131,6 +136,13 @@ def main():
         ("时间", "截止", 250), ("报名", "截止", 255), ("活动", "截止", 250), ("目前已", "截止", 250),
         # 必须 vs 必需
         ("生活", "必需", 255), ("日常", "必需", 250), ("我们", "必须", 245), ("绝对", "必须", 245),
+        # 登录 vs 登陆
+        ("扫码", "登录", 255), ("密码", "登录", 255), ("账号", "登录", 255), ("点击", "登录", 255),
+        ("台风", "登陆", 255), ("抢滩", "登陆", 255), ("成功", "登陆", 240),
+        # 度过 vs 渡过
+        ("难关", "渡过", 250), ("顺利", "渡过", 245), ("愉快", "度过", 250), ("共同", "度过", 245),
+        # 法治 vs 法制
+        ("全面", "法治", 250), ("建设", "法治", 250), ("健全", "法制", 250),
         # 做 vs 作
         ("努力", "做", 220), ("动手", "做", 230), ("开始", "做", 220), ("代表", "作", 250), ("处女", "作", 250),
     ]
@@ -158,10 +170,10 @@ def main():
         prev = val
 
     os.makedirs(os.path.dirname(os.path.abspath(out_gz)), exist_ok=True)
-    with gzip.open(out_gz, "wb", compresslevel=9) as gz:
-        gz.write(buf)
+    with zipfile.ZipFile(out_gz, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.writestr("collocations.bin", bytes(buf))
 
-    print(f"Built {out_gz}: {len(packed)} collocations, raw={len(buf)/1048576:.2f}MB, gz={os.path.getsize(out_gz)/1048576:.2f}MB")
+    print(f"Built {out_gz}: {len(packed)} collocations, raw={len(buf)/1048576:.2f}MB, zip={os.path.getsize(out_gz)/1048576:.2f}MB")
 
 
 if __name__ == "__main__":

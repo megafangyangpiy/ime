@@ -3,16 +3,12 @@ package org.megarecharge.myime.habit
 import android.content.Context
 import java.io.BufferedInputStream
 import java.io.DataInputStream
-import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 
 /**
- * 内置 50 万条中文真实语料上下文搭配索引（读取光标前已上屏/粘贴/已有文本 beforeCursor 实时纠歧）。
+ * 内置 50 万条中文真实语料上下文搭配索引（读取光标前已上屏/粘贴/已有文本或刚发出的上一条消息实时纠歧）。
  *
- * 解决痛点：
- * - 光标前已有「使出|」再打 quanli -> 命中「使出+全力」，「全力」直接置顶第 1；
- * - 光标前已有「保证合法|」或「合法的|」再打 quanli -> 命中「合法+权利」，「权利」置顶第 1；
- * - 光标前已有「正确行使|」再打 quanli -> 命中「行使+权力」，「权力」置顶第 1；
- * - 无论前文是刚打的、粘贴的、还是把光标点进已有句子中间，全部实时生效！
+ * 注意：必须打包为 collocations.zip（内含 collocations.bin），避免 Android aapt2 自动剥离 .gz 后缀导致打开失败。
  */
 class MegaContextCollocations(private val context: Context) {
 
@@ -20,13 +16,20 @@ class MegaContextCollocations(private val context: Context) {
     private var packedTable: LongArray = LongArray(0)
 
     val isReady: Boolean get() = packedTable.isNotEmpty()
+    val loadedCount: Int get() = packedTable.size
 
+    @Synchronized
     fun ensureLoaded() {
         if (packedTable.isNotEmpty()) return
         runCatching {
-            context.assets.open("collocations.gz").use { raw ->
-                GZIPInputStream(BufferedInputStream(raw, 65536)).use { gz ->
-                    val dis = DataInputStream(BufferedInputStream(gz, 65536))
+            context.assets.open("collocations.zip").use { raw ->
+                ZipInputStream(BufferedInputStream(raw, 65536)).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null && entry.isDirectory) {
+                        entry = zis.nextEntry
+                    }
+                    if (entry == null) return
+                    val dis = DataInputStream(BufferedInputStream(zis, 65536))
                     val count = dis.readInt()
                     if (count <= 0 || count > 2_000_000) return
                     val arr = LongArray(count)

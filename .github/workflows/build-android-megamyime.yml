@@ -36,7 +36,7 @@ jobs:
           git clone --depth 1 --filter=blob:none --sparse https://github.com/iDvel/rime-ice.git rime-ice-tmp
           git -C rime-ice-tmp sparse-checkout set cn_dicts
           python3 android-native/scripts/build_builtin_dict.py wx-base.zip rime-ice-tmp/cn_dicts moegirl.dict.yaml android-native/app/src/main/assets/rime_builtin.zip
-          python3 android-native/scripts/build_collocations.py rime-ice-tmp/cn_dicts moegirl.dict.yaml android-native/app/src/main/assets/collocations.gz
+          python3 android-native/scripts/build_collocations.py rime-ice-tmp/cn_dicts moegirl.dict.yaml android-native/app/src/main/assets/collocations.zip
           ls -lh android-native/app/src/main/assets/
 
       - name: Setup Java 17
@@ -106,6 +106,7 @@ jobs:
           test -n "$APK"
           cp "$APK" megaMyIME.apk
           ls -lh megaMyIME.apk
+          unzip -l megaMyIME.apk | grep -E 'assets/(rime_builtin|collocations)\.zip'
 
       - name: Upload megaMyIME.apk artifact
         uses: actions/upload-artifact@v4

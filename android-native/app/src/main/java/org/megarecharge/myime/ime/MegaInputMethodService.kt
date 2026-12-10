@@ -3,19 +3,23 @@ package org.megarecharge.myime.ime
 import android.app.AlertDialog
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.megarecharge.myime.MegaApp
 import org.megarecharge.myime.data.KeyboardLayoutMode
+import org.megarecharge.myime.data.MegaSyncManager
 import org.megarecharge.myime.engine.MegaRimeEngine
 import org.megarecharge.myime.ui.MainActivity
 
@@ -50,6 +54,11 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     private var lastCommittedCode: String? = null
     private var lastCommitTsMs: Long = 0L
 
+    /** 跨输入框/跨聊天气泡的近期上屏前文缓冲（2 分钟有效；切入密码框即清空）。 */
+    private var initialEditorBefore: String = ""
+    private var recentSessionTail: String = ""
+    private var recentSessionTsMs: Long = 0L
+
     private fun wantT9(): Boolean = prefs.layoutMode == KeyboardLayoutMode.T9_9
 
     override fun onCreateInputView(): View {
@@ -63,19 +72,46 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         isPasswordField = isPasswordInput(info)
         resetTurnState()
         if (isPasswordField) {
+            initialEditorBefore = ""
+            recentSessionTail = ""
+            recentSessionTsMs = 0L
             isEnglishMode = true
             keyboardView.setEnglishMode(true)
-        } else if (isEnglishMode && wantT9()) {
-            // 新输入框若是九键默认回到中文九键
-            isEnglishMode = false
-            keyboardView.setEnglishMode(false)
+        } else {
+            initialEditorBefore = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { info?.getInitialTextBeforeCursor(24, 0)?.toString().orEmpty() }.getOrDefault("")
+            } else {
+                ""
+            }
+            if (isEnglishMode && wantT9()) {
+                // 新输入框若是九键默认回到中文九键
+                isEnglishMode = false
+                keyboardView.setEnglishMode(false)
+            }
         }
         ensureEngineReady(clearComp = true)
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (newSelStart <= 0) {
+            initialEditorBefore = ""
+        }
     }
 
     private fun ensureEngineReady(clearComp: Boolean = false) {
         refreshKeyboardUi()
         scope.launch {
+            if (!app.collocations.isReady) {
+                withContext(Dispatchers.IO) { app.collocations.ensureLoaded() }
+            }
             runCatching {
                 engine.ensureStarted(isT9 = wantT9(), prefs = prefs)
                 if (clearComp) engine.clearComposition()
@@ -89,6 +125,12 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         scope.launch {
             if (engine.isStarted && !engine.isDeploying) runCatching { engine.clearComposition() }
             resetTurnState()
+        }
+        // 收起键盘时按需静默触发云端自动备份（仅在开启同步且满 5 分钟有改动时执行）
+        if (prefs.syncEnabled && prefs.syncToken.isNotBlank() && habit.dirtyForSync) {
+            scope.launch(Dispatchers.IO) {
+                MegaSyncManager(prefs, engine, habit).syncIfDue()
+            }
         }
     }
 
@@ -119,8 +161,40 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             )) || (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
     }
 
-    private fun readBeforeCursor(): String =
-        runCatching { currentInputConnection?.getTextBeforeCursor(14, 0)?.toString().orEmpty() }.getOrDefault("")
+    /**
+     * 多路稳健读取当前前文上下文：
+     * 1. 标准 InputConnection.getTextBeforeCursor（读取输入框内已有/刚上屏/粘贴/光标前文字）；
+     * 2. ExtractedText 兜底（兼容 WebView/游戏/特殊自定义输入框）；
+     * 3. Android 11+ EditorInfo 初始上下文兜底；
+     * 4. 跨聊天气泡兜底（当上一句已点「发送」导致当前输入框为空时，自动沿用 2 分钟内刚发出的语句尾部继续纠歧）。
+     */
+    private fun readEffectiveBeforeCursor(): String {
+        val ic = currentInputConnection
+        val direct = runCatching { ic?.getTextBeforeCursor(24, 0)?.toString().orEmpty() }.getOrDefault("")
+        if (direct.isNotEmpty()) return direct
+
+        val extracted = runCatching {
+            val et = ic?.getExtractedText(ExtractedTextRequest(), 0)
+            val full = et?.text?.toString().orEmpty()
+            val sel = et?.selectionStart ?: -1
+            if (full.isNotEmpty() && sel > 0) {
+                val end = sel.coerceAtMost(full.length)
+                val start = (end - 24).coerceAtLeast(0)
+                full.substring(start, end)
+            } else {
+                ""
+            }
+        }.getOrDefault("")
+        if (extracted.isNotEmpty()) return extracted
+
+        if (initialEditorBefore.isNotEmpty()) return initialEditorBefore
+
+        val now = System.currentTimeMillis()
+        if (recentSessionTail.isNotEmpty() && now - recentSessionTsMs <= 120_000L) {
+            return recentSessionTail
+        }
+        return ""
+    }
 
     private fun resetTurnState() {
         currentRawInput = ""
@@ -142,7 +216,7 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         } else if (snap.unconsumedT9Digits.isNotEmpty() || t9LockedPrefix.isNotEmpty()) {
             currentT9Digits = snap.unconsumedT9Digits
         }
-        val before = readBeforeCursor()
+        val before = readEffectiveBeforeCursor()
         val outcome = CandidateReranker.mergeWithPreedit(
             rawInput = snap.rawInput,
             basePreedit = snap.preedit,
@@ -159,8 +233,13 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
     }
 
     private fun commitAndLearn(text: String, code: String) {
-        val before = readBeforeCursor()
+        val before = readEffectiveBeforeCursor()
         currentInputConnection?.commitText(text, 1)
+        initialEditorBefore = ""
+        if (!isPasswordField && text.isNotEmpty()) {
+            recentSessionTail = (recentSessionTail + text).takeLast(18)
+            recentSessionTsMs = System.currentTimeMillis()
+        }
 
         if (prefs.habitLearningEnabled && !isPasswordField && code.isNotBlank()) {
             val now = System.currentTimeMillis()
@@ -217,6 +296,9 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         val touchSnapshot = pendingTouchSamples.toList()
         val prevCode = currentRawInput
         scope.launch {
+            if (!app.collocations.isReady) {
+                withContext(Dispatchers.IO) { app.collocations.ensureLoaded() }
+            }
             if (!engine.isCurrentSchemaMatching(isT9 = false)) {
                 engine.ensureStarted(isT9 = false, prefs = prefs)
                 refreshBannerOnly()
@@ -238,6 +320,9 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
         currentT9Digits += digit
         val prevCode = currentRawInput
         scope.launch {
+            if (!app.collocations.isReady) {
+                withContext(Dispatchers.IO) { app.collocations.ensureLoaded() }
+            }
             // 确保九键方案（wanxiang_t9 或内置 mega_t9）已就绪，绝不把九键按键当纯数字直接打上屏
             if (!engine.isCurrentSchemaMatching(isT9 = true)) {
                 engine.ensureStarted(isT9 = true, prefs = prefs)
@@ -319,6 +404,8 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             }
         } else {
             currentInputConnection?.deleteSurroundingText(1, 0)
+            initialEditorBefore = ""
+            if (recentSessionTail.isNotEmpty()) recentSessionTail = recentSessionTail.dropLast(1)
         }
     }
 
@@ -327,6 +414,8 @@ class MegaInputMethodService : InputMethodService(), MegaKeyboardView.KeyboardAc
             onClearComposition()
         } else {
             currentInputConnection?.deleteSurroundingText(4, 0)
+            initialEditorBefore = ""
+            if (recentSessionTail.isNotEmpty()) recentSessionTail = recentSessionTail.dropLast(4)
         }
     }
 

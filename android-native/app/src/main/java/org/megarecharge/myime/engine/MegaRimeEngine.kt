@@ -681,10 +681,14 @@ class MegaRimeEngine(context: Context) {
         ok
     }
 
-    /** 一键真实自检：分别在 26 键和九键方案中模拟输入 nihao / 64426 并返回首个候选词。 */
+    /** 一键真实自检：分别在 26 键、九键及前文搭配库中实测候选词输出。 */
     suspend fun runSelfTest(prefs: MegaPrefs): String {
+        val app = org.megarecharge.myime.MegaApp.instance
+        if (!app.collocations.isReady) {
+            withContext(Dispatchers.IO) { app.collocations.ensureLoaded() }
+        }
         ensureStarted(isT9 = false, prefs = prefs)
-        val c26 = withContext(rimeDispatcher) {
+        val (c26, ctxCheck) = withContext(rimeDispatcher) {
             selectBestSchemaOnThread(false)
             Rime.clearRimeComposition()
             for (ch in "nihao") Rime.processRimeKey(ch.code, 0)
@@ -692,7 +696,24 @@ class MegaRimeEngine(context: Context) {
             val first = snap.candidates.firstOrNull()?.text ?: "无"
             val sc = currentSchemaId
             Rime.clearRimeComposition()
-            "$sc→$first"
+
+            // 实测前文搭配纠歧：「使出|」+ quanli -> 全力
+            for (ch in "quanli") Rime.processRimeKey(ch.code, 0)
+            val qSnap = readSnapshot(true)
+            val qMerged = CandidateReranker.mergeWithPreedit(
+                rawInput = qSnap.rawInput,
+                basePreedit = qSnap.preedit,
+                beforeCursor = "使出",
+                rimeCandidates = qSnap.candidates,
+                typoSuggestions = emptyList(),
+                habitEngine = app.habitEngine,
+                collocations = app.collocations,
+                enableHabit = false,
+                enableContext = true,
+            )
+            val qFirst = qMerged.candidates.firstOrNull()?.text ?: "无"
+            Rime.clearRimeComposition()
+            "$sc→$first" to "搭配${app.collocations.loadedCount / 10000}万:使出+quanli→$qFirst"
         }
         val cT9 = withContext(rimeDispatcher) {
             selectBestSchemaOnThread(true)
@@ -708,7 +729,7 @@ class MegaRimeEngine(context: Context) {
         val wantT9 = prefs.layoutMode == org.megarecharge.myime.data.KeyboardLayoutMode.T9_9
         withContext(rimeDispatcher) { selectBestSchemaOnThread(wantT9) }
         val err = if (lastError.isNotBlank()) " | 错误:$lastError" else ""
-        return "26键($c26) · 九键($cT9)$err"
+        return "26键($c26) · 九键($cT9) · $ctxCheck$err"
     }
 
     private fun readSnapshot(handled: Boolean): EngineSnapshot {

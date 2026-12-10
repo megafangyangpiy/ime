@@ -11,6 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * megaMyIME 私有双端互通管理器（同步 Rime 词库快照 + 四层习惯大脑快照）。
@@ -107,8 +108,22 @@ class MegaSyncManager(
         if (rimeMerged && engine.hasDictReady()) {
             engine.syncUserData()
         }
+        habitEngine.dirtyForSync = false
         prefs.lastSyncTimeMs = System.currentTimeMillis()
-        SyncResult(false, uploaded, downloaded, "双端同步完成：上传 $uploaded 个，拉取合并 $downloaded 个")
+        SyncResult(false, uploaded, downloaded, "云端同步完成：上传 $uploaded 个，合并 $downloaded 个")
+    }
+
+    /** 后台静默自动云端备份：仅当用户开启同步、填好 Token 且有新增个人词库变动（距上次同步 >= 5 分钟）时自动触发。 */
+    suspend fun syncIfDue(minIntervalMs: Long = 5 * 60_000L) {
+        if (!prefs.syncEnabled || prefs.syncToken.isBlank() || !habitEngine.dirtyForSync) return
+        val now = System.currentTimeMillis()
+        if (now - prefs.lastSyncTimeMs < minIntervalMs) return
+        if (!autoSyncInFlight.compareAndSet(false, true)) return
+        try {
+            runCatching { syncNow(force = false) }
+        } finally {
+            autoSyncInFlight.set(false)
+        }
     }
 
     private fun encodeRel(rel: String): String =
@@ -159,5 +174,9 @@ class MegaSyncManager(
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private val autoSyncInFlight = AtomicBoolean(false)
     }
 }

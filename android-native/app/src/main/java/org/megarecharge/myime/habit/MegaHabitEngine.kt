@@ -7,17 +7,21 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.exp
+import kotlin.math.roundToInt
 
 /**
- * megaMyIME 四层本地打字习惯大脑（SQLite，100% 离线，支持导出 JSON 跨端合并）。
+ * megaMyIME 四层本地打字习惯大脑（SQLite，本地持久化 + 支持私有云端自动备份与多端无冲突合并）。
  *
- * - L1 user_phrases   : 个人高频词与短语（带 45 天指数时间衰减 + 手动置顶）
- * - L2 context_bigrams: 个人上下文搭配（配合 InputConnection.getTextBeforeCursor 解决跨词纠歧，如 "保证合法" + "quanli" -> "权利"）
+ * - L1 user_phrases   : 个人高频词与短语（统计累计次数 + 同码选择概率 P(w|code) + 45 天指数时间衰减 + 手动置顶）
+ * - L2 context_bigrams: 个人前文搭配习惯（统计条件概率 P(w|prev_ctx, code)，跨词与跨气泡实时纠歧）
  * - L3 abbrev_prefs   : 个人缩写/简拼直达表（如 "bzhf" -> "保证合法"，用 2 次即锁定前排）
  * - L4 touch_offsets & typo_pairs: 拇指触控偏移 EMA 自适应校准 + 常见手滑误拼记忆
  */
 class MegaHabitEngine(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    @Volatile
+    var dirtyForSync: Boolean = false
 
     data class HabitEntry(
         val code: String,
@@ -26,6 +30,15 @@ class MegaHabitEngine(context: Context) :
         val freq: Int,
         val pinned: Boolean,
         val source: String,
+        val probPercent: Int = 100,
+    )
+
+    data class ContextHabitEntry(
+        val prevCtx: String,
+        val code: String,
+        val word: String,
+        val freq: Int,
+        val probPercent: Int,
     )
 
     data class HabitStats(
@@ -156,6 +169,7 @@ class MegaHabitEngine(context: Context) :
             }
 
             db.setTransactionSuccessful()
+            dirtyForSync = true
         } finally {
             db.endTransaction()
         }
@@ -181,6 +195,7 @@ class MegaHabitEngine(context: Context) :
             put("last_used", now)
         }
         db.insertWithOnConflict("typo_pairs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        dirtyForSync = true
     }
 
     /** L4: 记录单键相对键帽中心的真实落点比例偏移 (dx, dy in -0.5..0.5)，EMA 平滑更新。 */
@@ -227,7 +242,7 @@ class MegaHabitEngine(context: Context) :
         return map
     }
 
-    /** 综合查询 L1/L2/L3/L4 给候选重排器提供个性化加分与补充候选。 */
+    /** 综合查询 L1/L2/L3/L4（结合累计次数 + 同码选择概率 P(w|code) + 45天衰减）给候选重排器提供加分。 */
     fun queryBoosts(rawCode: String, beforeCursor: String, useContext: Boolean): List<HabitEntry> {
         val code = rawCode.trim().lowercase()
         if (code.isEmpty()) return emptyList()
@@ -235,21 +250,24 @@ class MegaHabitEngine(context: Context) :
         val scores = LinkedHashMap<String, HabitEntry>()
         val db = readableDatabase
 
-        fun addCandidate(word: String, addScore: Double, freq: Int, pinned: Boolean, source: String) {
+        data class RawRow(val word: String, val freq: Int, val ts: Long, val pinned: Boolean, val decayedW: Double)
+
+        fun addCandidate(word: String, addScore: Double, freq: Int, pinned: Boolean, source: String, probPct: Int) {
             val prev = scores[word]
             if (prev == null) {
-                scores[word] = HabitEntry(code, word, addScore, freq, pinned, source)
+                scores[word] = HabitEntry(code, word, addScore, freq, pinned, source, probPct)
             } else {
                 scores[word] = prev.copy(
                     score = prev.score + addScore,
                     freq = maxOf(prev.freq, freq),
                     pinned = prev.pinned || pinned,
                     source = if (addScore > prev.score) source else prev.source,
+                    probPercent = maxOf(prev.probPercent, probPct),
                 )
             }
         }
 
-        // L2: 上下文搭配最高优先级（彻底解决「保证合法」+「quanli」->「权利」）
+        // L2: 个人上下文条件概率 P(word | prev_ctx, code)
         if (useContext) {
             val tail4 = extractCjkTail(beforeCursor, 4)
             val ctxKeys = buildList {
@@ -257,47 +275,73 @@ class MegaHabitEngine(context: Context) :
                 if (tail4.length > 2) add(tail4.takeLast(2) to 260.0)
             }
             for ((ctx, weight) in ctxKeys) {
+                val rows = ArrayList<RawRow>(8)
                 db.rawQuery(
-                    "SELECT word, freq, last_used FROM context_bigrams WHERE prev_ctx=? AND code=? ORDER BY freq DESC LIMIT 6",
+                    "SELECT word, freq, last_used FROM context_bigrams WHERE prev_ctx=? AND code=? ORDER BY freq DESC LIMIT 10",
                     arrayOf(ctx, code),
                 ).use { cur ->
                     while (cur.moveToNext()) {
                         val w = cur.getString(0)
                         val f = cur.getInt(1)
                         val ts = cur.getLong(2)
-                        addCandidate(w, weight * decay(now, ts) * (1.0 + 0.35 * f), f, false, "上下文")
+                        rows += RawRow(w, f, ts, false, f * decay(now, ts))
                     }
+                }
+                val sumW = rows.sumOf { it.decayedW }.coerceAtLeast(1e-6)
+                for (r in rows) {
+                    val prob = r.decayedW / sumW
+                    val pct = (prob * 100.0).roundToInt().coerceIn(1, 100)
+                    val sc = weight * decay(now, r.ts) * (0.65 + 0.75 * prob) * (1.0 + 0.30 * r.freq)
+                    addCandidate(r.word, sc, r.freq, false, "上下文", pct)
                 }
             }
         }
 
-        // L3: 个人缩写/简拼直达
-        db.rawQuery(
-            "SELECT word, freq, last_used, pinned FROM abbrev_prefs WHERE code=? ORDER BY pinned DESC, freq DESC LIMIT 6",
-            arrayOf(code),
-        ).use { cur ->
-            while (cur.moveToNext()) {
-                val w = cur.getString(0)
-                val f = cur.getInt(1)
-                val ts = cur.getLong(2)
-                val pinned = cur.getInt(3) == 1
-                val base = if (pinned) 900.0 else if (f >= 2) 220.0 else 95.0
-                addCandidate(w, base * decay(now, ts) * (1.0 + 0.25 * f), f, pinned, "简拼记忆")
+        // L3: 个人缩写/简拼概率 P(word | abbrev_code)
+        run {
+            val rows = ArrayList<RawRow>(8)
+            db.rawQuery(
+                "SELECT word, freq, last_used, pinned FROM abbrev_prefs WHERE code=? ORDER BY pinned DESC, freq DESC LIMIT 10",
+                arrayOf(code),
+            ).use { cur ->
+                while (cur.moveToNext()) {
+                    val w = cur.getString(0)
+                    val f = cur.getInt(1)
+                    val ts = cur.getLong(2)
+                    val pin = cur.getInt(3) == 1
+                    rows += RawRow(w, f, ts, pin, f * decay(now, ts))
+                }
+            }
+            val sumW = rows.sumOf { it.decayedW }.coerceAtLeast(1e-6)
+            for (r in rows) {
+                val prob = r.decayedW / sumW
+                val pct = (prob * 100.0).roundToInt().coerceIn(1, 100)
+                val base = if (r.pinned) 900.0 else if (r.freq >= 2) 185.0 + 90.0 * prob else 85.0 + 45.0 * prob
+                addCandidate(r.word, base * decay(now, r.ts) * (1.0 + 0.25 * r.freq), r.freq, r.pinned, "简拼记忆", pct)
             }
         }
 
-        // L1: 个人高频词与时间衰减
-        db.rawQuery(
-            "SELECT word, freq, last_used, pinned FROM user_phrases WHERE code=? ORDER BY pinned DESC, freq DESC LIMIT 8",
-            arrayOf(code),
-        ).use { cur ->
-            while (cur.moveToNext()) {
-                val w = cur.getString(0)
-                val f = cur.getInt(1)
-                val ts = cur.getLong(2)
-                val pinned = cur.getInt(3) == 1
-                val base = if (pinned) 950.0 else 70.0
-                addCandidate(w, base * decay(now, ts) * (1.0 + 0.25 * f), f, pinned, "习惯词")
+        // L1: 个人高频词次数 + 同码概率 P(word | code) + 45 天时间衰减
+        run {
+            val rows = ArrayList<RawRow>(12)
+            db.rawQuery(
+                "SELECT word, freq, last_used, pinned FROM user_phrases WHERE code=? ORDER BY pinned DESC, freq DESC LIMIT 12",
+                arrayOf(code),
+            ).use { cur ->
+                while (cur.moveToNext()) {
+                    val w = cur.getString(0)
+                    val f = cur.getInt(1)
+                    val ts = cur.getLong(2)
+                    val pin = cur.getInt(3) == 1
+                    rows += RawRow(w, f, ts, pin, f * decay(now, ts))
+                }
+            }
+            val sumW = rows.sumOf { it.decayedW }.coerceAtLeast(1e-6)
+            for (r in rows) {
+                val prob = r.decayedW / sumW
+                val pct = (prob * 100.0).roundToInt().coerceIn(1, 100)
+                val base = if (r.pinned) 950.0 else 65.0 + 95.0 * prob
+                addCandidate(r.word, base * decay(now, r.ts) * (1.0 + 0.28 * r.freq), r.freq, r.pinned, "习惯词", pct)
             }
         }
 
@@ -310,28 +354,44 @@ class MegaHabitEngine(context: Context) :
                 val w = cur.getString(0)
                 val f = cur.getInt(1)
                 val ts = cur.getLong(2)
-                addCandidate(w, 160.0 * decay(now, ts) * (1.0 + 0.3 * f), f, false, "纠错记忆")
+                addCandidate(w, 160.0 * decay(now, ts) * (1.0 + 0.3 * f), f, false, "纠错记忆", 100)
             }
         }
 
         return scores.values.sortedByDescending { it.score }
     }
 
+    /** 手动添加或置顶个人词条（支持全拼、简拼或九键数字编码）。 */
+    @Synchronized
+    fun addCustomWord(rawCode: String, rawWord: String, pin: Boolean = true): Boolean {
+        val code = rawCode.trim().lowercase().filter { it in 'a'..'z' || it in '0'..'9' }
+        val word = rawWord.trim()
+        if (code.isEmpty() || word.isEmpty()) return false
+        val now = System.currentTimeMillis()
+        val db = writableDatabase
+        val oldFreq = db.rawQuery(
+            "SELECT freq FROM user_phrases WHERE code=? AND word=?",
+            arrayOf(code, word),
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        val cv = ContentValues().apply {
+            put("code", code)
+            put("word", word)
+            put("freq", maxOf(oldFreq + 1, if (pin) 10 else 3))
+            put("last_used", now)
+            put("pinned", if (pin) 1 else 0)
+        }
+        db.insertWithOnConflict("user_phrases", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        if (code.length <= word.length) {
+            db.insertWithOnConflict("abbrev_prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        dirtyForSync = true
+        return true
+    }
+
     /** 长按候选词「置顶」 */
     @Synchronized
     fun pinWord(rawCode: String, word: String) {
-        val code = rawCode.trim().lowercase()
-        if (code.isEmpty() || word.isBlank()) return
-        val now = System.currentTimeMillis()
-        val cv = ContentValues().apply {
-            put("code", code)
-            put("word", word.trim())
-            put("freq", 10)
-            put("last_used", now)
-            put("pinned", 1)
-        }
-        writableDatabase.insertWithOnConflict("user_phrases", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        writableDatabase.insertWithOnConflict("abbrev_prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        addCustomWord(rawCode, word, pin = true)
     }
 
     /** 长按候选词「遗忘 / 删除」，防止错词污染习惯库 */
@@ -344,6 +404,17 @@ class MegaHabitEngine(context: Context) :
         db.delete("context_bigrams", "word=?", arrayOf(w))
         db.delete("abbrev_prefs", "word=?", arrayOf(w))
         db.delete("typo_pairs", "word=?", arrayOf(w))
+        dirtyForSync = true
+    }
+
+    @Synchronized
+    fun forgetContextHabit(prevCtx: String, code: String, word: String) {
+        writableDatabase.delete(
+            "context_bigrams",
+            "prev_ctx=? AND code=? AND word=?",
+            arrayOf(prevCtx, code, word),
+        )
+        dirtyForSync = true
     }
 
     @Synchronized
@@ -354,16 +425,56 @@ class MegaHabitEngine(context: Context) :
         db.delete("abbrev_prefs", null, null)
         db.delete("typo_pairs", null, null)
         db.delete("touch_offsets", null, null)
+        dirtyForSync = true
     }
 
     fun getTopLearnedPhrases(limit: Int = 40): List<HabitEntry> {
         val list = mutableListOf<HabitEntry>()
+        val now = System.currentTimeMillis()
         readableDatabase.rawQuery(
-            "SELECT code, word, freq, pinned FROM user_phrases ORDER BY pinned DESC, freq DESC, last_used DESC LIMIT ?",
+            """
+            SELECT u.code, u.word, u.freq, u.pinned, u.last_used,
+                   (SELECT COALESCE(SUM(u2.freq), 1) FROM user_phrases u2 WHERE u2.code = u.code) AS total_f
+            FROM user_phrases u
+            ORDER BY u.pinned DESC, u.freq DESC, u.last_used DESC
+            LIMIT ?
+            """.trimIndent(),
             arrayOf(limit.toString()),
         ).use { cur ->
             while (cur.moveToNext()) {
-                list += HabitEntry(cur.getString(0), cur.getString(1), cur.getInt(2).toDouble(), cur.getInt(2), cur.getInt(3) == 1, "词频")
+                val c = cur.getString(0)
+                val w = cur.getString(1)
+                val f = cur.getInt(2)
+                val pin = cur.getInt(3) == 1
+                val ts = cur.getLong(4)
+                val totalF = cur.getInt(5).coerceAtLeast(1)
+                val pct = ((f * 100.0) / totalF).roundToInt().coerceIn(1, 100)
+                list += HabitEntry(c, w, f * decay(now, ts), f, pin, "词频", pct)
+            }
+        }
+        return list
+    }
+
+    fun getTopContextHabits(limit: Int = 30): List<ContextHabitEntry> {
+        val list = mutableListOf<ContextHabitEntry>()
+        readableDatabase.rawQuery(
+            """
+            SELECT b.prev_ctx, b.code, b.word, b.freq,
+                   (SELECT COALESCE(SUM(b2.freq), 1) FROM context_bigrams b2 WHERE b2.prev_ctx = b.prev_ctx AND b2.code = b.code) AS total_f
+            FROM context_bigrams b
+            ORDER BY b.freq DESC, b.last_used DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.toString()),
+        ).use { cur ->
+            while (cur.moveToNext()) {
+                val ctx = cur.getString(0)
+                val c = cur.getString(1)
+                val w = cur.getString(2)
+                val f = cur.getInt(3)
+                val totalF = cur.getInt(4).coerceAtLeast(1)
+                val pct = ((f * 100.0) / totalF).roundToInt().coerceIn(1, 100)
+                list += ContextHabitEntry(ctx, c, w, f, pct)
             }
         }
         return list
@@ -383,11 +494,11 @@ class MegaHabitEngine(context: Context) :
         )
     }
 
-    /** 导出轻量 JSON 快照用于双端私有服务器同步 */
+    /** 导出全量四层习惯 JSON 快照（含次数、概率基础计数、上下文、简拼、纠错与触控热区）用于私有云端同步 */
     fun exportSnapshotJson(): String {
         val root = JSONObject()
         val phrases = JSONArray()
-        readableDatabase.rawQuery("SELECT code, word, freq, last_used, pinned FROM user_phrases LIMIT 5000", null).use { c ->
+        readableDatabase.rawQuery("SELECT code, word, freq, last_used, pinned FROM user_phrases LIMIT 8000", null).use { c ->
             while (c.moveToNext()) {
                 phrases.put(JSONObject().apply {
                     put("c", c.getString(0)); put("w", c.getString(1)); put("f", c.getInt(2))
@@ -396,7 +507,7 @@ class MegaHabitEngine(context: Context) :
             }
         }
         val bigrams = JSONArray()
-        readableDatabase.rawQuery("SELECT prev_ctx, code, word, freq, last_used FROM context_bigrams LIMIT 5000", null).use { c ->
+        readableDatabase.rawQuery("SELECT prev_ctx, code, word, freq, last_used FROM context_bigrams LIMIT 8000", null).use { c ->
             while (c.moveToNext()) {
                 bigrams.put(JSONObject().apply {
                     put("x", c.getString(0)); put("c", c.getString(1)); put("w", c.getString(2))
@@ -405,7 +516,7 @@ class MegaHabitEngine(context: Context) :
             }
         }
         val abbrevs = JSONArray()
-        readableDatabase.rawQuery("SELECT code, word, freq, last_used, pinned FROM abbrev_prefs LIMIT 3000", null).use { c ->
+        readableDatabase.rawQuery("SELECT code, word, freq, last_used, pinned FROM abbrev_prefs LIMIT 5000", null).use { c ->
             while (c.moveToNext()) {
                 abbrevs.put(JSONObject().apply {
                     put("c", c.getString(0)); put("w", c.getString(1)); put("f", c.getInt(2))
@@ -413,14 +524,34 @@ class MegaHabitEngine(context: Context) :
                 })
             }
         }
-        root.put("version", 1)
+        val typos = JSONArray()
+        readableDatabase.rawQuery("SELECT wrong_code, word, freq, last_used FROM typo_pairs LIMIT 3000", null).use { c ->
+            while (c.moveToNext()) {
+                typos.put(JSONObject().apply {
+                    put("c", c.getString(0)); put("w", c.getString(1))
+                    put("f", c.getInt(2)); put("t", c.getLong(3))
+                })
+            }
+        }
+        val touches = JSONArray()
+        readableDatabase.rawQuery("SELECT key_char, avg_dx, avg_dy, samples FROM touch_offsets", null).use { c ->
+            while (c.moveToNext()) {
+                touches.put(JSONObject().apply {
+                    put("k", c.getString(0)); put("dx", c.getDouble(1))
+                    put("dy", c.getDouble(2)); put("n", c.getInt(3))
+                })
+            }
+        }
+        root.put("version", 2)
         root.put("phrases", phrases)
         root.put("bigrams", bigrams)
         root.put("abbrevs", abbrevs)
+        root.put("typos", typos)
+        root.put("touches", touches)
         return root.toString()
     }
 
-    /** 无冲突合并来自另一台设备的习惯快照（取较大词频与最新时间） */
+    /** 无冲突合并来自云端/另一台设备的习惯快照（取较大次数与最新时间） */
     @Synchronized
     fun mergeSnapshotJson(jsonText: String) {
         val root = JSONObject(jsonText)
@@ -459,6 +590,26 @@ class MegaHabitEngine(context: Context) :
                         put("prev_ctx", x); put("code", c); put("word", w); put("freq", nf); put("last_used", nt)
                     }
                     db.insertWithOnConflict("context_bigrams", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            val typos = root.optJSONArray("typos")
+            if (typos != null) {
+                for (i in 0 until typos.length()) {
+                    val o = typos.getJSONObject(i)
+                    val c = o.getString("c"); val w = o.getString("w")
+                    val f = o.getInt("f"); val t = o.getLong("t")
+                    val cur = db.rawQuery("SELECT freq, last_used FROM typo_pairs WHERE wrong_code=? AND word=?", arrayOf(c, w))
+                    var nf = f; var nt = t
+                    cur.use {
+                        if (it.moveToFirst()) {
+                            nf = maxOf(f, it.getInt(0))
+                            nt = maxOf(t, it.getLong(1))
+                        }
+                    }
+                    val cv = ContentValues().apply {
+                        put("wrong_code", c); put("word", w); put("freq", nf); put("last_used", nt)
+                    }
+                    db.insertWithOnConflict("typo_pairs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
                 }
             }
             db.setTransactionSuccessful()
