@@ -1133,15 +1133,15 @@ class MegaKeyboardView(
         val isAccent: Boolean = false,
     )
 
+    private data class KeyPulse(
+        val key: KeyRect,
+        val startMs: Long,
+        val isSwipeUp: Boolean,
+        val previewText: String,
+    )
+
     // ===== 微信输入法风格原生 Canvas 26 键（全键盘上滑数字与标点快输） =====
     private inner class QwertyCanvasView(ctx: Context) : View(ctx) {
-
-        private data class KeyPulse(
-            val key: KeyRect,
-            val startMs: Long,
-            val isSwipeUp: Boolean,
-            val previewText: String,
-        )
 
         private val keys = ArrayList<KeyRect>(36)
         private val pulses = ArrayList<KeyPulse>(8)
