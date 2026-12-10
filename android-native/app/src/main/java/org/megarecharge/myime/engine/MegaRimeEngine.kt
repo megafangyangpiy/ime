@@ -5,6 +5,7 @@ import com.osfans.trime.core.CandidateProto
 import com.osfans.trime.core.Rime
 import com.osfans.trime.core.RimeResponse
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
